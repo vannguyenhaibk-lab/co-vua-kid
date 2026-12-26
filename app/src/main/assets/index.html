@@ -846,17 +846,22 @@ const ENERGY_MIN=0.003, BANDS=16;
 let audioCtx=null,analyser=null,micStream=null,frameTimer=null;
 const frames=[];
 // Mỗi khung âm thanh: năng lượng, 16 dải tần (dB) và cao độ
+// Công suất (dB) tại một tần số, tính trực tiếp từ dạng sóng
+function goertzelDb(x,freq,sr){
+  const k=2*Math.cos(2*Math.PI*freq/sr);
+  let s1=0,s2=0;
+  for(let i=0;i<x.length;i++){const v=x[i]+k*s1-s2;s2=s1;s1=v;}
+  const pw=s1*s1+s2*s2-k*s1*s2;
+  return 10*Math.log10(pw/x.length+1e-12);
+}
 function frameFeatures(tBuf,fBuf,sr){
   let s=0;for(let i=0;i<tBuf.length;i++)s+=tBuf[i]*tBuf[i];
   const e=Math.sqrt(s/tBuf.length);
-  const bin=sr/2/fBuf.length, lo=100, hi=4000;
+  const lo=100, hi=4000;
   const b=[];
   for(let k=0;k<BANDS;k++){
-    const f1=lo*Math.pow(hi/lo,k/BANDS), f2=lo*Math.pow(hi/lo,(k+1)/BANDS);
-    const i1=Math.max(1,Math.floor(f1/bin)), i2=Math.max(i1+1,Math.floor(f2/bin));
-    let sum=0,n=0;
-    for(let i=i1;i<i2&&i<fBuf.length;i++){sum+=fBuf[i];n++;}
-    b.push(n?sum/n:-200);
+    const fc=lo*Math.pow(hi/lo,(k+0.5)/BANDS);
+    b.push(goertzelDb(tBuf,fc,sr));
   }
   let f=0;
   if(e>ENERGY_MIN){
@@ -952,52 +957,78 @@ function openEnroll(){
   $('vgo').onclick=enrollVoice;
 }
 async function enrollVoice(){
+  $('vgo').disabled=true;
   stopVoice();
   releaseMic();
-  await enrollCore();
-  if(!vp)releaseMic();
-}
-async function enrollCore(){
-  $('vgo').disabled=true;
   $('vmsg').textContent='Đang mở micro...';
-  const ok=await ensureMic();
-  if(!ok){
-    $('vmsg').textContent=micErr==='NotAllowedError'
-      ?'Chưa cho phép dùng micro. Hãy bật quyền micro cho app rồi thử lại.'
-      :'Không mở được micro. Hãy đóng các app đang dùng micro rồi thử lại.';
+  await new Promise(r=>setTimeout(r,800)); // chờ nhận dạng lệnh nhả micro
+  try{
+    if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==='suspended')await audioCtx.resume();
+  }catch(err){}
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  }catch(err){
+    $('vmsg').textContent='Không mở được micro (lỗi: '+((err&&err.name)||'không rõ')+'). Hãy bật quyền micro cho app rồi thử lại.';
     $('vgo').disabled=false;
     return;
   }
-  const track=micStream&&micStream.getAudioTracks()[0];
+  const track=stream.getAudioTracks()[0];
   if(!track||track.muted||track.readyState!=='live'){
-    releaseMic();
+    stream.getTracks().forEach(t=>t.stop());
     $('vmsg').textContent='Micro đang bị ứng dụng khác dùng. Hãy đóng ứng dụng đó rồi thử lại.';
     $('vgo').disabled=false;
     return;
   }
-  const start=Date.now();
-  $('vmsg').textContent='Bé đọc bây giờ...';
-  const tick=setInterval(()=>{
-    const pk=frames.filter(f=>f.t>=start).reduce((m,f)=>Math.max(m,f.e),0);
-    $('vmsg').textContent='Bé đọc bây giờ... '+(pk>ENERGY_MIN?'(đang nghe thấy giọng)':'(chưa nghe thấy âm thanh)');
-  },1000);
-  await new Promise(r=>setTimeout(r,8000));
-  clearInterval(tick);
-  const seg=frames.filter(f=>f.t>=start);
-  const peak=seg.reduce((m,f)=>Math.max(m,f.e),0);
-  if(peak<=0.0005){
-    $('vmsg').textContent='Micro không thu được âm thanh. Kiểm tra quyền micro và thử lại.';
+  const chunks=[];
+  let rec;
+  try{rec=new MediaRecorder(stream);}catch(err){
+    stream.getTracks().forEach(t=>t.stop());
+    $('vmsg').textContent='Trình duyệt này không hỗ trợ ghi âm. Hãy dùng Chrome hoặc cập nhật ứng dụng.';
     $('vgo').disabled=false;
     return;
   }
-  const got=seg.filter(f=>f.e>ENERGY_MIN);
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+  const stopped=new Promise(r=>{rec.onstop=r;});
+  rec.start();
+  for(let i=8;i>0;i--){
+    $('vmsg').textContent='Bé đọc bây giờ... còn '+i+' giây';
+    await new Promise(r=>setTimeout(r,1000));
+  }
+  rec.stop();
+  await stopped;
+  stream.getTracks().forEach(t=>t.stop());
+  $('vmsg').textContent='Đang phân tích giọng...';
+  let buf;
+  try{
+    buf=await audioCtx.decodeAudioData(await new Blob(chunks).arrayBuffer());
+  }catch(err){
+    $('vmsg').textContent='Không đọc được bản ghi âm. Bé thử lại nhé.';
+    $('vgo').disabled=false;
+    return;
+  }
+  const x=buf.getChannelData(0),sr=buf.sampleRate;
+  const frs=[];
+  for(let i=0;i+2048<=x.length;i+=1024)frs.push(frameFeatures(x.subarray(i,i+2048),null,sr));
+  const peak=frs.reduce((m,f)=>Math.max(m,f.e),0);
+  if(peak<=0.0005){
+    $('vmsg').textContent='Bản ghi không có âm thanh. Kiểm tra micro và thử lại.';
+    $('vgo').disabled=false;
+    return;
+  }
+  const got=frs.filter(f=>f.e>ENERGY_MIN);
   if(got.length<40){
     $('vmsg').textContent='Nghe được ít giọng. Bé đọc to và rõ hơn, gần micro hơn, rồi thử lại.';
     $('vgo').disabled=false;
     return;
   }
   const a=avgFeat(got);
-  if(!a.f){$('vmsg').textContent='Chưa nhận được cao độ giọng. Bé thử lại nhé.';$('vgo').disabled=false;return;}
+  if(!a.f){
+    $('vmsg').textContent='Chưa nhận được cao độ giọng. Bé thử lại nhé.';
+    $('vgo').disabled=false;
+    return;
+  }
   vp={b:a.b,f:a.f};
   save();
   $('vmsg').textContent='Đã lưu giọng của bé. Bé có thể thu lại bất cứ lúc nào.';
