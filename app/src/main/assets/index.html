@@ -64,6 +64,7 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
 <div class="top">
   <button id="bLv" class="alt">Cấp: 1</button>
   <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
+  <button id="bVoice" class="alt">🎙️ Giọng nói: Tắt</button>
   <button id="bNew" class="alt">Làm lại ván</button>
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
 </div>
@@ -93,6 +94,7 @@ let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',a
 let halfmove=0,posHist=[];
 let clockDeadline=0,clockTimer=null;
 let level=1,maxUnlocked=1,musicOn=true,known={};
+let voiceMode=false;
 let accounts={},cur=null;
 
 /* ---------- tài khoản (lưu trên thiết bị) ---------- */
@@ -101,7 +103,7 @@ function loadAccounts(){try{accounts=JSON.parse(localStorage.getItem('chessKidAc
 function saveAccounts(){try{localStorage.setItem('chessKidAccounts',JSON.stringify(accounts));}catch(e){}}
 function save(){
   if(!cur||!accounts[cur])return;
-  accounts[cur].data={maxUnlocked,level,music:musicOn,known};
+  accounts[cur].data={maxUnlocked,level,music:musicOn,known,voice:voiceMode};
   saveAccounts();
 }
 function enterAccount(key){
@@ -111,6 +113,7 @@ function enterAccount(key){
   level=Math.min(d.level||1,maxUnlocked);
   musicOn=d.music!==false;
   known=d.known||{};
+  voiceMode=!!d.voice;
   newGame();      // lúc này hộp đăng nhập còn mở nên đồng hồ chưa chạy
   closeBox();
   startGate();
@@ -138,7 +141,7 @@ function openAuth(){
     if(name.length<2){msg('Tên cần ít nhất 2 chữ.');return;}
     if(!/^\d{4}$/.test(pin)){msg('Mã PIN gồm đúng 4 chữ số.');return;}
     if(accounts[key]){msg('Tên này đã có. Hãy đăng nhập.');return;}
-    accounts[key]={name,pin:hash(key+':'+pin),data:{maxUnlocked:1,level:1,music:true,known:{}}};
+    accounts[key]={name,pin:hash(key+':'+pin),data:{maxUnlocked:1,level:1,music:true,known:{},voice:false}};
     saveAccounts();
     enterAccount(key);
   };
@@ -338,6 +341,7 @@ function render(){
   }
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
   $('bMus').textContent='🎵 Nhạc: '+(musicOn?'Bật':'Tắt');
+  $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
 }
 function setStatus(t){$('status').textContent=t;}
 function click(i){
@@ -388,7 +392,7 @@ function stopClock(){
 }
 function timeOut(){
   if(over)return;
-  over=true;busy=false;
+  over=true;busy=false;stopVoice();
   setStatus('Hết giờ suy nghĩ!');
   render();
   endBox('⏰ Hết giờ!','Bé đã hết thời gian suy nghĩ cho nước đi này. Thử lại nhé!');
@@ -400,7 +404,7 @@ function afterMove(side){
   const moves=legalMoves(board,turn);
   const chk=attacked(board,kingIdx(board,turn),side);
   if(!moves.length){
-    over=true;stopClock();render();
+    over=true;stopClock();stopVoice();render();
     if(chk){
       if(side==='w'){setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
       else{setStatus('Máy chiếu hết. Bé thua ván này.');onLose();}
@@ -428,6 +432,7 @@ function afterMove(side){
     setTimeout(aiMove,400);
   }else{
     startClock();
+    if(voiceMode)setTimeout(startVoice,300);
     setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Bé đang bị chiếu tướng!':'Đến lượt bé (quân Trắng).'));
     render();
   }
@@ -450,7 +455,7 @@ const DRAW_INFO={
 };
 function drawBox(key){
   const info=DRAW_INFO[key];
-  over=true;busy=false;stopClock();
+  over=true;busy=false;stopClock();stopVoice();
   setStatus('🤝 Ván cờ hòa. Bé xem lại thông báo nhé.');
   render();
   openBox(`<div class="big">${info.title}</div>
@@ -481,13 +486,13 @@ function openLevels(){
   $('bc').onclick=closeBox;
 }
 function newGame(){
-  stopClock();
+  stopClock();stopVoice();
   board=initBoard();turn='w';sel=-1;targets=[];last=null;over=false;busy=false;aiNote='';animFrom=-1;
   halfmove=0;posHist=[posKey()];
   setStatus('Cấp '+level+' · Bé đi quân Trắng trước');
   $('heard').textContent='';
   render();
-  if(!$('ov').classList.contains('on'))startClock();
+  if(!$('ov').classList.contains('on')){startClock();if(voiceMode)startVoice();}
 }
 
 /* ---------- bảng cửu chương: 128 phép tính (nhân và chia, 2 đến 9) ---------- */
@@ -514,6 +519,7 @@ function enterGame(delay){
     closeBox();
     if(musicOn)startMusic();
     if(turn==='w'&&!over&&!busy)startClock();
+    if(voiceMode&&turn==='w'&&!over&&!busy)startVoice();
   },delay);
 }
 let gateFacts=[];
@@ -693,21 +699,102 @@ function tryMove(text){
   return true;
 }
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-$('bMic').onclick=()=>{
+let voiceActive=false,voiceRec=null;
+// Lấy các ô trong câu nói, ví dụ "e2", "e hai", "e 2 e 4"
+function squaresIn(text){
+  const s=text.toLowerCase().normalize('NFC').split(/[\s,.;:!?\-]+/).map(t=>WORDS[t]??t).join('').replace(/[^a-h1-8]/g,'');
+  const out=[],re=/[a-h][1-8]/g;let m;
+  while((m=re.exec(s)))out.push((8-(+m[0][1]))*8+(m[0].charCodeAt(0)-97));
+  return out;
+}
+function startVoice(){
+  if(voiceActive)return;
   if(!SR){$('heard').textContent='Trình duyệt này chưa nghe được giọng nói. Bé gõ nước đi ở ô bên cạnh nhé.';return;}
   if(over||busy||turn!=='w'){setStatus('Chờ đến lượt bé nhé!');return;}
-  const rec=new SR();rec.lang='vi-VN';rec.interimResults=false;rec.maxAlternatives=3;
-  $('bMic').textContent='🎙️ Đang nghe...';
+  voiceActive=true;
+  $('bMic').textContent='⏹️ Dừng nghe';
+  listenOnce();
+}
+function stopVoice(){
+  voiceActive=false;
+  if(voiceRec){const r=voiceRec;voiceRec=null;try{r.abort();}catch(e){}}
+  $('bMic').textContent='🎤 Nói nước đi';
+}
+function listenOnce(){
+  if(!voiceActive)return;
+  const rec=new SR();
+  voiceRec=rec;
+  let got=false;
+  rec.lang='vi-VN';rec.interimResults=false;rec.maxAlternatives=3;
   rec.onresult=e=>{
+    if(rec!==voiceRec)return;
+    got=true;
     const alts=[...e.results[0]].map(a=>a.transcript);
     $('heard').textContent='Nghe được: "'+alts[0]+'"';
-    for(const a of alts){if(tryMove(a))return;}
-    setStatus('Nước đi chưa hợp lệ. Bé đọc tên ô, ví dụ "e2 e4".');
+    handleVoice(alts);
   };
-  rec.onerror=()=>setStatus('Chưa nghe rõ, bé thử lại nhé.');
-  rec.onend=()=>{$('bMic').textContent='🎤 Nói nước đi';};
-  rec.start();
+  rec.onerror=e=>{
+    if(rec!==voiceRec)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){stopVoice();setStatus('Cần cho phép dùng micro để nói nước đi.');return;}
+    got=true;
+    if(voiceActive)setTimeout(listenOnce,300);
+  };
+  rec.onend=()=>{
+    if(rec!==voiceRec||got)return;
+    if(voiceActive)listenOnce();
+  };
+  try{rec.start();}catch(err){stopVoice();}
+}
+// Bé nói một ô để chọn quân, rồi nói tiếp ô đích. Nói cả hai ô (ví dụ "e2 e4") thì đi luôn.
+function handleVoice(alts){
+  if(!voiceActive)return;
+  if(over||busy||turn!=='w'){stopVoice();return;}
+  for(const a of alts){
+    const sq=squaresIn(a);
+    if(sq.length>=2){
+      const m=legalMoves(board,'w').find(m=>m.f===sq[0]&&m.to===sq[1]);
+      if(m){stopVoice();sel=-1;targets=[];if(m.promo)openPromo(m);else playMove(m);return;}
+    }
+  }
+  for(const a of alts){
+    const sq=squaresIn(a);
+    if(!sq.length)continue;
+    const f=sq[0];
+    if(sel>=0&&targets.includes(f)){
+      const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===f);
+      stopVoice();sel=-1;targets=[];
+      if(m){if(m.promo)openPromo(m);else playMove(m);}
+      return;
+    }
+    const p=board[f];
+    if(p&&p.c==='w'){
+      click(f);
+      if(!targets.length){
+        sel=-1;targets=[];render();
+        setStatus('Quân này chưa đi được. Bé nói ô khác nhé.');
+      }else{
+        setStatus(`Đã chọn ${PN[p.t]} ở ô ${sqName(f)}. Bé nói ô muốn đi.`);
+      }
+      listenOnce();
+      return;
+    }
+  }
+  setStatus('Chưa hiểu. Bé nói tên ô, ví dụ "e2".');
+  listenOnce();
+}
+$('bMic').onclick=()=>{ if(voiceActive)stopVoice(); else startVoice(); };
+$('bVoice').onclick=()=>{
+  voiceMode=!voiceMode;
+  save();
+  if(voiceMode){
+    if(turn==='w'&&!over&&!busy)startVoice();
+    else setStatus('Chế độ giọng nói đã bật. Đến lượt bé, bé sẽ được nghe.');
+  }else{
+    stopVoice();
+  }
+  render();
 };
+
 function typedMove(){
   const v=$('mv').value;if(!v.trim())return;
   if(over||busy||turn!=='w'){setStatus('Chờ đến lượt bé nhé!');return;}
@@ -727,7 +814,7 @@ $('bMus').onclick=()=>{
   render();
 };
 $('bAcc').onclick=()=>{
-  save();stopClock();cur=null;
+  save();stopClock();stopVoice();cur=null;
   openAuth();
 };
 
