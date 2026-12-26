@@ -468,6 +468,7 @@ function afterMove(side){
     render();
     setTimeout(aiMove,400);
   }else{
+    sel=-1;targets=[];$('heard').textContent='';
     startClock();
     if(voiceMode)setTimeout(startVoice,300);
     setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Bé đang bị chiếu tướng!':'Đến lượt bé (quân Trắng).'));
@@ -739,10 +740,21 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let voiceActive=false,voiceRec=null;
 let lastSq=-1,lastSqAt=0,ignoreUntil=0;
 // Lấy các ô trong câu nói, ví dụ "e2", "e hai", "e 2 e 4"
+const VLETTER={'a':'a','ây':'a','b':'b','bê':'b','bee':'b','c':'c','xê':'c','see':'c','sea':'c','d':'d','đê':'d','dee':'d','e':'e','ê':'e','f':'f','ép':'f','ef':'f','g':'g','gờ':'g','gee':'g','h':'h','hắc':'h','aitch':'h'};
+const VDIGIT={'1':'1','một':'1','mốt':'1','one':'1','2':'2','hai':'2','two':'2','3':'3','ba':'3','three':'3','4':'4','bốn':'4','tư':'4','four':'4','5':'5','năm':'5','lăm':'5','five':'5','6':'6','sáu':'6','six':'6','7':'7','bảy':'7','bẩy':'7','seven':'7','8':'8','tám':'8','eight':'8'};
+// Chỉ lấy ô đúng dạng: "e3" hoặc chữ cái rồi số ("e" "ba"). Các từ khác như "nhé", "à", "quân" bị bỏ qua.
 function squaresIn(text){
-  const s=text.toLowerCase().normalize('NFC').split(/[\s,.;:!?\-]+/).map(t=>WORDS[t]??t).join('').replace(/[^a-h1-8]/g,'');
-  const out=[],re=/[a-h][1-8]/g;let m;
-  while((m=re.exec(s)))out.push((8-(+m[0][1]))*8+(m[0].charCodeAt(0)-97));
+  const toks=text.toLowerCase().normalize('NFC').split(/[\s,.;:!?\-]+/).filter(Boolean);
+  const out=[];
+  const sq=(l,d)=>(8-(+d))*8+(l.charCodeAt(0)-97);
+  let pend=null;
+  for(const t of toks){
+    const m=t.match(/^([a-h])([1-8])$/);
+    if(m){out.push(sq(m[1],m[2]));pend=null;continue;}
+    if(VLETTER[t]){pend=VLETTER[t];continue;}
+    if(VDIGIT[t]&&pend){out.push(sq(pend,VDIGIT[t]));pend=null;continue;}
+    pend=null;
+  }
   return out;
 }
 function startVoice(){
@@ -791,7 +803,10 @@ function commitMove(m){
   ignoreUntil=Date.now()+600;
   if(m.promo)openPromo(m);else playMove(m);
 }
-// Xử lý câu nói. Chỉ xét ô cuối cùng; ô lặp liên tiếp được gộp lại.
+// Chỉ nhận ô nằm trong phạm vi của bước đang chờ:
+// - chưa chọn quân: chỉ quân trắng có nước đi;
+// - đã chọn quân: chỉ ô đích hợp lệ của quân đó.
+// Các ô khác bị bỏ qua hoàn toàn.
 function handleVoice(text){
   if(!voiceActive)return;
   const now=Date.now();
@@ -800,31 +815,27 @@ function handleVoice(text){
   let sqs=squaresIn(text);
   sqs=sqs.filter((x,i)=>i===0||x!==sqs[i-1]);
   if(!sqs.length)return;
-  const L=sqs[sqs.length-1];
-  // Đã chọn quân: ô cuối là ô đích
+  const moves=legalMoves(board,'w');
   if(sel>=0){
-    if(targets.includes(L)){
-      const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===L);
-      if(m)commitMove(m);
-      return;
-    }
+    const valid=sqs.filter(x=>targets.includes(x));
+    if(!valid.length)return;
+    const L=valid[valid.length-1];
+    const m=moves.find(m=>m.f===sel&&m.to===L);
+    if(m)commitMove(m);
+    return;
   }
-  // Nói "quân rồi đích" trong một câu, ví dụ "e2 e3" hoặc "e2 e2 e3"
-  if(sqs.length>=2){
-    const P=sqs[sqs.length-2];
-    const m=legalMoves(board,'w').find(m=>m.f===P&&m.to===L);
+  // Chưa chọn quân: nếu câu có "quân rồi đích" hợp lệ thì đi luôn
+  for(let i=sqs.length-2;i>=0;i--){
+    const m=moves.find(m=>m.f===sqs[i]&&m.to===sqs[i+1]);
     if(m){commitMove(m);return;}
   }
-  // Chọn quân: chỉ nhận ô có quân trắng đi được
-  if(sel===L)return;
-  const p=board[L];
-  if(p&&p.c==='w'){
-    const canMove=legalMoves(board,'w').some(m=>m.f===L);
-    if(!canMove){setStatus('Quân này chưa đi được. Bé nói ô khác nhé.');return;}
+  // Chỉ chọn quân có nước đi
+  const movable=new Set(moves.map(m=>m.f));
+  const picks=sqs.filter(x=>movable.has(x));
+  if(picks.length){
+    const L=picks[picks.length-1];
     click(L);
-    setStatus(`Đã chọn ${PN[p.t]} ở ô ${sqName(L)}. Bé nói ô muốn đi.`);
-  }else if(sel>=0){
-    setStatus(`Ô ${sqName(L)} không đi được với quân đã chọn. Bé nói ô khác nhé.`);
+    setStatus(`Đã chọn ${PN[board[L].t]} ở ô ${sqName(L)}. Bé nói ô muốn đi.`);
   }
 }
 $('bMic').onclick=()=>{ if(voiceActive)stopVoice(); else startVoice(); };
