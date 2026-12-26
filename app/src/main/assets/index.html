@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cờ Vua Bé Yêu</title>
-<meta name="claude:search" content="Trò chơi cờ vua cho trẻ em chơi với máy, 218 cấp độ từ dễ đến khó, điều khiển quân cờ bằng giọng nói, bàn cờ có ghi tên từng ô. Mỗi lần mở app bé làm bài cửu chương, thuộc hết thì luyện nối từ tiếng Anh với hình ảnh.">
+<meta name="claude:search" content="Trò chơi cờ vua cho trẻ em chơi với máy, 218 cấp độ, quân di chuyển có hoạt ảnh, đếm giờ suy nghĩ mỗi nước, điều khiển bằng giọng nói, có tài khoản riêng cho từng bé. Mỗi lần mở app bé làm bài cửu chương, thuộc hết thì luyện nối từ tiếng Anh.">
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
   --lt:#b98b5e;--dk:#6b4226;--hl:#ffe27a;--ac:#3d7bd9;--ink:#2e2a3d;--bg:#fbf7ef}
@@ -19,7 +19,7 @@ button.alt{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px #d9d2c2}
 button:disabled{opacity:.45;cursor:default}
 button:disabled.ok{opacity:1}
 button:focus-visible,input:focus-visible{outline:3px solid #ff9f1c;outline-offset:2px}
-#board{display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size;width:min(94vw,max(200px,calc(100vh - 280px)),640px);width:min(94vw,max(200px,calc(100dvh - 280px)),640px);border:6px solid #3b2414;border-radius:10px;overflow:hidden;box-shadow:0 8px 20px #0002}
+#board{position:relative;display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size;width:min(94vw,max(200px,calc(100vh - 280px)),640px);width:min(94vw,max(200px,calc(100dvh - 280px)),640px);border:6px solid #3b2414;border-radius:10px;overflow:hidden;box-shadow:0 8px 20px #0002}
 .sq{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:min(10vw,44px);font-size:calc(100cqw / 8 * 0.8);position:relative;cursor:pointer;user-select:none;line-height:1}
 .sq.l{background:var(--lt)}
 .sq.d{background:var(--dk)}
@@ -30,12 +30,15 @@ button:focus-visible,input:focus-visible{outline:3px solid #ff9f1c;outline-offse
 .dot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:30%;height:30%;border-radius:50%;background:rgba(40,120,60,.6);pointer-events:none}
 .sq.cap .dot{width:88%;height:88%;background:none;border:5px solid rgba(40,120,60,.6)}
 .pc{pointer-events:none;position:relative}
+.ghost{position:absolute;width:12.5%;height:12.5%;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:2;font-size:calc(100cqw / 8 * 0.8);line-height:1}
 .w{color:#fff}
 .b{color:#1d1d1d;text-shadow:0 0 3px rgba(255,255,255,.6)}
 #status{margin:12px;font-size:17px;font-weight:700;text-align:center;min-height:24px}
+#clock{font-size:18px;font-weight:800;color:#b3261e;min-height:24px;text-align:center}
 #heard{font-size:14px;color:#6b6578;min-height:18px;text-align:center}
 .row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:center;align-items:center}
 input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;font-size:16px}
+.fi{font-size:18px;padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:100%;margin:6px 0;text-align:center}
 #ov{position:fixed;inset:0;background:#0007;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
 #ov.on{display:flex}
 #box{background:#fff;border-radius:20px;padding:20px;max-width:440px;width:100%;max-height:90vh;overflow:auto;text-align:center}
@@ -62,9 +65,11 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bLv" class="alt">Cấp: 1</button>
   <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
   <button id="bNew" class="alt">Làm lại ván</button>
+  <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
 </div>
 <div id="board"></div>
 <div id="status"></div>
+<div id="clock"></div>
 <div id="heard"></div>
 <div class="row">
   <button id="bMic">🎤 Nói nước đi</button>
@@ -82,48 +87,68 @@ const PN={k:'vua',q:'hậu',r:'xe',b:'tượng',n:'mã',p:'tốt'};
 const TIERS=[[20,'Tập sự'],[60,'Dễ'],[120,'Trung bình'],[180,'Khó'],[218,'Chuyên gia']];
 const tierOf=L=>TIERS.find(t=>L<=t[0])[1];
 const MAXL=218;
-let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='';
+const MOVE_LIMIT=60; // giây suy nghĩ cho mỗi nước đi của bé
+const TICK_MS=25;     // mỗi bước hoạt ảnh
+let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1;
+let halfmove=0,posHist=[];
+let clockDeadline=0,clockTimer=null;
 let level=1,maxUnlocked=1,musicOn=true,known={};
-let db=null,progDoc=null,loaded=false;
+let accounts={},cur=null;
 
-/* ---------- tên ô: cột a–h, hàng 1–8 (hàng 8 ở trên cùng) ---------- */
-const other=s=>s==='w'?'b':'w';
-const sqName=i=>String.fromCharCode(97+(i&7))+(8-(i>>3));
-
-/* ---------- lưu tiến trình ---------- */
-function applyData(d){
-  if(!d)return;
-  if(d.maxUnlocked)maxUnlocked=d.maxUnlocked;
-  if(d.level&&d.level<=maxUnlocked)level=d.level;
-  if(d.music!==undefined)musicOn=d.music;
-  if(d.known&&typeof d.known==='object')known=Object.assign({},d.known);
-}
-try{applyData(JSON.parse(localStorage.getItem('chessKidV1')||'{}'));}catch(e){}
+/* ---------- tài khoản (lưu trên thiết bị) ---------- */
+function hash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return 'h'+(h>>>0).toString(36);}
+function loadAccounts(){try{accounts=JSON.parse(localStorage.getItem('chessKidAccounts')||'{}');}catch(e){accounts={};}}
+function saveAccounts(){try{localStorage.setItem('chessKidAccounts',JSON.stringify(accounts));}catch(e){}}
 function save(){
-  const data={maxUnlocked,level,music:musicOn,known};
-  try{localStorage.setItem('chessKidV1',JSON.stringify(data))}catch(e){}
-  if(db&&loaded&&progDoc)progDoc.set(data).catch(()=>{});
+  if(!cur||!accounts[cur])return;
+  accounts[cur].data={maxUnlocked,level,music:musicOn,known};
+  saveAccounts();
 }
-const withTimeout=(p,ms)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),ms))]).catch(()=>null);
-async function initStorage(){
-  try{
-    if(!window.claude||!window.claude.use)return;
-    const user=await withTimeout(window.claude.use("user"),10000);
-    const d=await withTimeout(window.claude.use("db"),10000);
-    if(!user||!d)return;
-    const uid=await withTimeout(user.id(),10000);
-    if(!uid)return;
-    db=d;progDoc=db.doc("data/users/"+uid+"/progress");
-    const snap=await withTimeout(progDoc.get(),10000);
-    if(!snap)return;
-    if(snap.exists)applyData(snap.data());
-    loaded=!(snap.metadata&&snap.metadata.fromCache);
-    if(last===null)newGame();
-  }catch(e){}
+function enterAccount(key){
+  cur=key;
+  const d=accounts[key].data||{};
+  maxUnlocked=d.maxUnlocked||1;
+  level=Math.min(d.level||1,maxUnlocked);
+  musicOn=d.music!==false;
+  known=d.known||{};
+  newGame();      // lúc này hộp đăng nhập còn mở nên đồng hồ chưa chạy
+  closeBox();
+  startGate();
 }
+function openAuth(){
+  const names=Object.values(accounts).map(a=>a.name).join(', ')||'chưa có';
+  openBox(`<div class="big">Chào bé!</div>
+    <p>Đăng ký tài khoản mới, hoặc đăng nhập bằng tên và mã PIN.</p>
+    <input id="aName" class="fi" maxlength="20" placeholder="Tên của bé" aria-label="Tên của bé">
+    <input id="aPin" class="fi" type="password" inputmode="numeric" maxlength="4" placeholder="Mã PIN 4 số" aria-label="Mã PIN">
+    <div class="row"><button id="bLogin">Đăng nhập</button><button id="bReg" class="alt">Đăng ký mới</button></div>
+    <div id="aMsg" style="min-height:24px;margin-top:8px;font-weight:700;color:#d64545"></div>
+    <p style="font-size:13px;color:#6b6578">Tài khoản trên máy: ${names}</p>`);
+  const msg=t=>{$('aMsg').textContent=t;};
+  $('bLogin').onclick=()=>{
+    const name=$('aName').value.trim(),key=name.toLowerCase();
+    const acc=accounts[key];
+    if(!name){msg('Bé nhập tên nhé.');return;}
+    if(!acc){msg('Chưa có tài khoản này. Bấm Đăng ký mới.');return;}
+    if(acc.pin!==hash(key+':'+$('aPin').value)){msg('Sai mã PIN.');return;}
+    enterAccount(key);
+  };
+  $('bReg').onclick=()=>{
+    const name=$('aName').value.trim(),key=name.toLowerCase(),pin=$('aPin').value;
+    if(name.length<2){msg('Tên cần ít nhất 2 chữ.');return;}
+    if(!/^\d{4}$/.test(pin)){msg('Mã PIN gồm đúng 4 chữ số.');return;}
+    if(accounts[key]){msg('Tên này đã có. Hãy đăng nhập.');return;}
+    accounts[key]={name,pin:hash(key+':'+pin),data:{maxUnlocked:1,level:1,music:true,known:{}}};
+    saveAccounts();
+    enterAccount(key);
+  };
+}
+loadAccounts();
 
 /* ---------- luật cờ ---------- */
+const other=s=>s==='w'?'b':'w';
 const inB=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
+const sqName=i=>String.fromCharCode(97+(i&7))+(8-(i>>3));
 function initBoard(){
   const b=Array(64).fill(null),back=['r','n','b','q','k','b','n','r'];
   for(let c=0;c<8;c++){
@@ -178,12 +203,24 @@ function pseudo(b,side){
   }
   return out;
 }
-function applyMove(b,m){const nb=b.slice();let p=nb[m.f];if(m.promo)p={t:'q',c:p.c};nb[m.to]=p;nb[m.f]=null;return nb;}
+// m.pt là quân phong cấp (mặc định hậu)
+function applyMove(b,m){
+  const nb=b.slice();let p=nb[m.f];
+  if(m.promo)p={t:m.pt||'q',c:p.c};
+  nb[m.to]=p;nb[m.f]=null;return nb;
+}
 function legalMoves(b,side){
   const out=[];
   for(const m of pseudo(b,side)){const nb=applyMove(b,m);if(!attacked(nb,kingIdx(nb,side),other(side)))out.push(m);}
   return out;
 }
+function insufficientMaterial(){
+  const pcs=board.filter(p=>p&&p.t!=='k');
+  if(!pcs.length)return true;
+  if(pcs.length===1&&(pcs[0].t==='b'||pcs[0].t==='n'))return true;
+  return false;
+}
+function posKey(){return board.map(p=>p?p.c+p.t:'-').join('')+turn;}
 
 /* ---------- máy tính ---------- */
 function evalB(b){
@@ -224,10 +261,52 @@ function aiMove(){
     if(noise)sc+=(Math.random()*2-1)*noise;
     if(sc>bs){bs=sc;best=m;}
   }
-  const mv=board[best.f];
-  board=applyMove(board,best);last=[best.f,best.to];busy=false;
-  aiNote=`Máy đi ${PN[mv.t]} từ ${sqName(best.f)} đến ${sqName(best.to)}.`;
-  afterMove('b');
+  animateMove(best,()=>{
+    const mv=board[best.f];
+    aiNote=`Máy đi ${PN[mv.t]} từ ${sqName(best.f)} đến ${sqName(best.to)}.`;
+    busy=false;
+    doMove(best,'b');
+  });
+}
+
+/* ---------- hoạt ảnh di chuyển: 20 đến 40 bước tùy khoảng cách ---------- */
+function animateMove(m,done){
+  const r0=m.f>>3,c0=m.f&7,r1=m.to>>3,c1=m.to&7;
+  const dist=Math.max(Math.abs(r1-r0),Math.abs(c1-c0));
+  const N=20+Math.round((dist-1)*20/6);
+  const p=board[m.f];
+  const g=document.createElement('div');
+  g.className='ghost';
+  const s=document.createElement('span');
+  s.className='pc '+p.c;s.textContent=GL[p.c][p.t];
+  g.appendChild(s);
+  $('board').appendChild(g);
+  animFrom=m.f;
+  render();
+  let k=0;
+  const step=()=>{
+    k++;
+    const t=k/N;
+    g.style.left=((c0+(c1-c0)*t)*12.5)+'%';
+    g.style.top=((r0+(r1-r0)*t)*12.5)+'%';
+    if(k<N){setTimeout(step,TICK_MS);}
+    else{g.remove();animFrom=-1;done();}
+  };
+  setTimeout(step,TICK_MS);
+}
+function playMove(m){
+  busy=true;sel=-1;targets=[];
+  stopClock();
+  animateMove(m,()=>{busy=false;doMove(m,'w');});
+}
+function doMove(m,side){
+  const capture=!!board[m.to];
+  const pawn=board[m.f].t==='p';
+  board=applyMove(board,m);
+  last=[m.f,m.to];
+  halfmove=(capture||pawn)?0:halfmove+1;
+  if(side==='w')aiNote='';
+  afterMove(side);
 }
 
 /* ---------- bàn cờ ---------- */
@@ -238,7 +317,6 @@ for(let i=0;i<64;i++){
   boardEl.appendChild(d);sqEls.push(d);
 }
 function render(){
-  // Chỉ hiện tên ô: các quân trắng có thể đi (khi chưa chọn), hoặc quân đang chọn và các ô đích
   const showLbl=new Set();
   if(sel>=0){targets.forEach(t=>showLbl.add(t));showLbl.add(sel);}
   else{legalMoves(board,'w').forEach(m=>showLbl.add(m.f));}
@@ -251,7 +329,7 @@ function render(){
     if(i===chkIdx)cls+=' chk';
     d.innerHTML='';
     if(showLbl.has(i)){const lb=document.createElement('span');lb.className='lb';lb.textContent=sqName(i);d.appendChild(lb);}
-    if(p){const s=document.createElement('span');s.className='pc '+p.c;s.textContent=GL[p.c][p.t];d.appendChild(s);}
+    if(p&&i!==animFrom){const s=document.createElement('span');s.className='pc '+p.c;s.textContent=GL[p.c][p.t];d.appendChild(s);}
     if(targets.includes(i)){
       if(p)cls+=' cap';
       const dot=document.createElement('div');dot.className='dot';d.appendChild(dot);
@@ -267,7 +345,7 @@ function click(i){
   if(sel>=0&&targets.includes(i)){
     const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===i);
     sel=-1;targets=[];
-    if(m)doMove(m,'w');
+    if(m){if(m.promo)openPromo(m);else playMove(m);}
     return;
   }
   const p=board[i];
@@ -278,26 +356,111 @@ function click(i){
   else{sel=-1;targets=[];}
   render();
 }
-function doMove(m,side){board=applyMove(board,m);last=[m.f,m.to];aiNote='';afterMove(side);}
+
+/* ---------- phong tốt: bé chọn quân mới ---------- */
+function openPromo(m){
+  stopClock();
+  openBox(`<div class="big">Chọn quân phong cấp</div>
+    <p>Tốt đã đến cuối bàn cờ. Bé chọn quân mới:</p>
+    <div class="row">${['q','r','b','n'].map(t=>`<button class="pr" data-pt="${t}" style="background:#fff;color:#1d1d1d;box-shadow:inset 0 0 0 2px #d9d2c2;font-size:16px;padding:10px"><span style="font-size:34px">${FILL[t]}</span><br>${PN[t]}</button>`).join('')}</div>`);
+  document.querySelectorAll('.pr').forEach(b=>b.onclick=()=>{
+    closeBox();
+    playMove({...m,pt:b.dataset.pt});
+  });
+}
+
+/* ---------- đồng hồ suy nghĩ ---------- */
+function startClock(){
+  stopClock();
+  clockDeadline=Date.now()+MOVE_LIMIT*1000;
+  tickClock();
+  clockTimer=setInterval(tickClock,250);
+}
+function tickClock(){
+  const left=Math.ceil((clockDeadline-Date.now())/1000);
+  if(left<=0){stopClock();timeOut();return;}
+  $('clock').textContent='⏱ Còn '+left+' giây để đi';
+}
+function stopClock(){
+  if(clockTimer)clearInterval(clockTimer);
+  clockTimer=null;
+  $('clock').textContent='';
+}
+function timeOut(){
+  if(over)return;
+  over=true;busy=false;
+  setStatus('Hết giờ suy nghĩ!');
+  render();
+  endBox('⏰ Hết giờ!','Bé đã hết thời gian suy nghĩ cho nước đi này. Thử lại nhé!');
+}
+
+/* ---------- diễn biến ván cờ ---------- */
 function afterMove(side){
   turn=other(side);
   const moves=legalMoves(board,turn);
   const chk=attacked(board,kingIdx(board,turn),side);
   if(!moves.length){
-    over=true;
+    over=true;stopClock();render();
     if(chk){
-      if(side==='w'){render();setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
-      else{render();setStatus('Máy chiếu hết. Bé thua ván này.');onLose();}
-    }else{render();setStatus('Hòa cờ (hết nước đi).');}
+      if(side==='w'){setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
+      else{setStatus('Máy chiếu hết. Bé thua ván này.');onLose();}
+    }else{
+      setStatus('Hòa cờ (hết nước đi).');
+      drawBox('stalemate');
+    }
     return;
   }
-  if(turn==='b'){busy=true;setStatus(chk?'⚠️ Chiếu tướng! Máy đang nghĩ...':'Máy đang nghĩ...');render();setTimeout(aiMove,400);}
-  else{setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Bé đang bị chiếu tướng!':'Đến lượt bé (quân Trắng).'));render();}
+  const k=posKey();
+  posHist.push(k);
+  const reps=posHist.filter(x=>x===k).length;
+  let why='';
+  if(insufficientMaterial())why='material';
+  else if(halfmove>=100)why='fifty';
+  else if(reps>=3)why='repeat';
+  if(why){
+    drawBox(why);
+    return;
+  }
+  if(turn==='b'){
+    busy=true;stopClock();
+    setStatus(chk?'⚠️ Chiếu tướng! Máy đang nghĩ...':'Máy đang nghĩ...');
+    render();
+    setTimeout(aiMove,400);
+  }else{
+    startClock();
+    setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Bé đang bị chiếu tướng!':'Đến lượt bé (quân Trắng).'));
+    render();
+  }
 }
 
 /* ---------- hộp thoại ---------- */
 function openBox(html){$('box').innerHTML=html;$('ov').classList.add('on');}
 function closeBox(){$('ov').classList.remove('on');}
+function endBox(title,msg){
+  openBox(`<div class="big">${title}</div><p>${msg}</p><div class="row"><button id="br">Chơi lại</button><button id="bl" class="alt">Chọn cấp</button></div>`);
+  $('br').onclick=()=>{closeBox();newGame();};
+  $('bl').onclick=openLevels;
+}
+// Giải thích luật hòa cho bé. Thông báo chỉ đóng khi bé bấm "Đóng thông báo".
+const DRAW_INFO={
+  stalemate:{title:'🤝 Ván cờ hòa',why:'Bé không còn nước đi hợp lệ, nhưng vua của bé không bị chiếu. Khi đó ván cờ hòa, không ai thắng.'},
+  material:{title:'🤝 Ván cờ hòa',why:'Hai bên chỉ còn vua, hoặc vua cùng một quân tượng hoặc mã. Lực lượng này không thể chiếu hết nhau, nên ván cờ hòa.'},
+  fifty:{title:'🤝 Ván cờ hòa',why:'Có 50 nước đi liên tiếp của cả hai bên mà không ăn quân và không đi tốt. Luật cho phép hòa để ván cờ không kéo dài mãi.'},
+  repeat:{title:'🤝 Ván cờ hòa',why:'Cùng một thế cờ xuất hiện 3 lần. Luật cho phép hòa để tránh lặp lại mãi.'}
+};
+function drawBox(key){
+  const info=DRAW_INFO[key];
+  over=true;busy=false;stopClock();
+  setStatus('🤝 Ván cờ hòa. Bé xem lại thông báo nhé.');
+  render();
+  openBox(`<div class="big">${info.title}</div>
+    <p style="text-align:left;line-height:1.5">${info.why}</p>
+    <p style="text-align:left;font-size:14px;color:#6b6578">Hòa không phải là thua. Bé có thể chơi lại để thử một ván mới.</p>
+    <div class="row"><button id="bcl" class="alt">Đóng thông báo</button><button id="br">Chơi lại</button><button id="bl" class="alt">Chọn cấp</button></div>`);
+  $('bcl').onclick=closeBox;
+  $('br').onclick=()=>{closeBox();newGame();};
+  $('bl').onclick=openLevels;
+}
 function onWin(){
   if(level===maxUnlocked&&level<MAXL){maxUnlocked=level+1;save();}
   const next=level<MAXL;
@@ -305,11 +468,7 @@ function onWin(){
   if(next)$('bn').onclick=()=>{level++;save();closeBox();newGame();};
   $('bl').onclick=openLevels;
 }
-function onLose(){
-  openBox(`<div class="big">😊 Gần được rồi!</div><p>Máy thắng ván này. Bé thử lại nhé!</p><div class="row"><button id="br">Chơi lại</button><button id="bl" class="alt">Chọn cấp</button></div>`);
-  $('br').onclick=()=>{closeBox();newGame();};
-  $('bl').onclick=openLevels;
-}
+function onLose(){endBox('😊 Gần được rồi!','Máy thắng ván này. Bé thử lại nhé!');}
 function openLevels(){
   let h=`<div class="big">Chọn cấp độ</div><p>Thắng máy để mở khóa cấp mới.</p><div id="lv">`;
   for(let L=1;L<=MAXL;L++){
@@ -322,11 +481,13 @@ function openLevels(){
   $('bc').onclick=closeBox;
 }
 function newGame(){
-  if(actx&&musicOn)switchTrack();
-  board=initBoard();turn='w';sel=-1;targets=[];last=null;over=false;busy=false;aiNote='';
+  stopClock();
+  board=initBoard();turn='w';sel=-1;targets=[];last=null;over=false;busy=false;aiNote='';animFrom=-1;
+  halfmove=0;posHist=[posKey()];
   setStatus('Cấp '+level+' · Bé đi quân Trắng trước');
   $('heard').textContent='';
   render();
+  if(!$('ov').classList.contains('on'))startClock();
 }
 
 /* ---------- bảng cửu chương: 128 phép tính (nhân và chia, 2 đến 9) ---------- */
@@ -341,30 +502,34 @@ function allFacts(){
   return out;
 }
 const isMastered=()=>allFacts().every(f=>known[f.key]);
-// Ưu tiên phép tính chưa thuộc, để bé lần lượt kiểm tra hết bảng
 function pickFacts(){
   const all=shuffle(allFacts());
   return[...all.filter(f=>!known[f.key]),...all.filter(f=>known[f.key])].slice(0,3);
 }
 
-/* ---------- cổng kiểm tra khi mở app ---------- */
+/* ---------- cổng kiểm tra khi vào ván ---------- */
 function startGate(){ if(isMastered())showEnglish(); else showMath(); }
-function enterGame(delay){setTimeout(()=>{closeBox();if(musicOn)startMusic();},delay);}
-
+function enterGame(delay){
+  setTimeout(()=>{
+    closeBox();
+    if(musicOn)startMusic();
+    if(turn==='w'&&!over&&!busy)startClock();
+  },delay);
+}
 let gateFacts=[];
 function showMath(){
   gateFacts=pickFacts();
   const ok=gateFacts.map(()=>false),tried=gateFacts.map(()=>false);
   const rows=gateFacts.map((f,i)=>`<div class="eq"><span>${f.q} =</span><input id="m${i}" type="number" inputmode="numeric" aria-label="Đáp án phép tính ${i+1}"><span id="f${i}" class="fb"></span></div>`).join('');
   openBox(`<div class="big">Bé điền kết quả 3 phép tính</div><p>Điền đúng cả 3 để vào chơi cờ nhé!</p>${rows}<div class="row"><button id="mk">Kiểm tra</button></div><div id="mst" style="min-height:24px;margin-top:8px;font-weight:700"></div>`);
+  let changed=false;
   const check=()=>{
-    const empty=[];let wrongNow=false,changed=false;
+    const empty=[];let wrongNow=false;
     gateFacts.forEach((f,i)=>{
       if(ok[i])return;
       const inp=$('m'+i),fb=$('f'+i);
       if(inp.value===''){empty.push(i);return;}
       const right=+inp.value===f.a;
-      // Chỉ tính là thuộc khi đúng ngay lần kiểm tra đầu tiên của phép tính này
       if(!tried[i]){
         tried[i]=true;
         if(right&&!known[f.key]){known[f.key]=1;changed=true;}
@@ -377,7 +542,7 @@ function showMath(){
         inp.classList.add('bad');fb.textContent='✘';fb.style.color='#d64545';
       }
     });
-    if(changed)save();
+    if(changed){save();changed=false;}
     if(ok.every(Boolean)){
       $('mk').disabled=true;
       if(isMastered()){
@@ -398,7 +563,6 @@ function showMath(){
   $('mk').onclick=check;
 }
 
-// Nối từ tiếng Anh với hình: đúng cả 3 cặp mới qua cổng
 const VOCAB=[['🍎','apple'],['🐶','dog'],['🐱','cat'],['🚗','car'],['🌞','sun'],['🏠','house'],['🌳','tree'],['🐟','fish'],['🚌','bus'],['📕','book'],['⚽','ball'],['🌸','flower'],['🐸','frog'],['🐘','elephant'],['🦁','lion'],['🎂','cake'],['🍌','banana'],['🥛','milk'],['🐄','cow'],['🐰','rabbit'],['🍇','grapes'],['🌙','moon'],['⭐','star'],['🎈','balloon']];
 function speak(t){try{const u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u);}catch(e){}}
 function showEnglish(){
@@ -439,10 +603,9 @@ function showEnglish(){
   });
 }
 
-/* ---------- nhạc nền: 20 bản tổng hợp (không phải bản thu), mỗi ván chọn ngẫu nhiên một bản ---------- */
+/* ---------- nhạc nền: 20 bản tổng hợp, mỗi ván chọn ngẫu nhiên một bản ---------- */
 let actx=null,master=null,musicTimer=null;
 let curTrack=null,lastTrack=-1,barIdx=0,nextT=0;
-// Hợp âm theo bậc (số nửa cung so với gốc, loại M = trưởng, m = thứ)
 const PROG=[
   [[0,'M'],[7,'M'],[9,'m'],[5,'M']],
   [[0,'M'],[9,'m'],[5,'M'],[7,'M']],
@@ -452,7 +615,6 @@ const PROG=[
   [[0,'m'],[10,'M'],[8,'M'],[10,'M']]
 ];
 const WAVES=['triangle','sine','sawtooth'];
-// 20 bản: mỗi bản có gốc, cách hòa âm, nhịp và âm sắc riêng
 const TRACKS=Array.from({length:20},(_,i)=>({r:48+(i*5)%12,p:i%6,bpm:62+(i*11)%40,w:WAVES[i%3]}));
 const midiF=m=>440*Math.pow(2,(m-69)/12);
 function tone(f,t,dur,type,vol){
@@ -486,7 +648,6 @@ function pickTrack(){
   lastTrack=idx;curTrack=TRACKS[idx];barIdx=0;
   nextT=Math.max(nextT,actx.currentTime+0.1);
 }
-// Đổi sang bản khác: giảm âm lượng, chọn bản mới, rồi tăng lại
 function switchTrack(){
   if(!actx)return;
   master.gain.setTargetAtTime(0,actx.currentTime,0.1);
@@ -527,7 +688,9 @@ function tryMove(text){
   const p=parseMove(text);if(!p)return false;
   const m=legalMoves(board,'w').find(m=>m.f===p.f&&m.to===p.t);
   if(!m)return false;
-  sel=-1;targets=[];doMove(m,'w');return true;
+  sel=-1;targets=[];
+  if(m.promo)openPromo(m);else playMove(m);
+  return true;
 }
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 $('bMic').onclick=()=>{
@@ -563,10 +726,16 @@ $('bMus').onclick=()=>{
   else if(master)master.gain.setTargetAtTime(0,actx.currentTime,0.2);
   render();
 };
+$('bAcc').onclick=()=>{
+  save();stopClock();cur=null;
+  openAuth();
+};
 
-/* ---------- khởi động: chờ tải dữ liệu tài khoản (tối đa 8 giây) rồi mở cổng ---------- */
-newGame();
-Promise.race([initStorage(),new Promise(r=>setTimeout(r,8000))]).then(startGate);
+/* ---------- khởi động: yêu cầu đăng nhập trước ---------- */
+board=initBoard();turn='w';posHist=[];
+render();
+setStatus('');
+openAuth();
 </script>
 </body>
 </html>
