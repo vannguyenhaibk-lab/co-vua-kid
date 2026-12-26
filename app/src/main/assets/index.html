@@ -14,7 +14,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;font-family:"Nunito","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);
   min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:12px}
 h1{font-size:22px;margin:6px 0 10px;font-weight:800}
-.top{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:10px}
+.top{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(94vw,520px);margin-bottom:10px}
+.top button{font-size:14px;padding:10px 6px}
 button{font:inherit;border:0;border-radius:14px;padding:10px 14px;background:var(--ac);color:#fff;font-weight:700;cursor:pointer;font-size:15px}
 button.alt{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px #d9d2c2}
 button:disabled{opacity:.45;cursor:default}
@@ -72,12 +73,9 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
 </style>
 </head>
 <body>
-<div id="wrap"><div id="left"><div id="board"></div></div><div id="right"><h1>♞ Cờ Vua Bé Yêu ♜</h1>
-<div class="top">
+<div id="wrap"><div id="left"><div id="board"></div></div><div id="right"><div class="top">
   <button id="bLv" class="alt">Cấp: 1</button>
-  <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
   <button id="bVoice" class="alt">🎙️ Giọng nói: Tắt</button>
-  <button id="bVT" class="alt">🧪 Thử giọng</button>
   <button id="bNew" class="alt">Làm lại ván</button>
   <button id="bHint" class="alt">💡 Gợi ý</button>
   <button id="bLesson" class="alt">📚 Bài học</button>
@@ -109,7 +107,7 @@ const MOVE_LIMIT=60; // giây suy nghĩ cho mỗi nước đi của bé
 const TICK_MS=25;     // mỗi bước hoạt ảnh
 let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1,flipped=false;
 let gameMode='ai',voiceResume=false,hintMove=null,studyDue=false; // 'ai' = chơi với máy, 'pvp' = hai người trên một máy
-const humSide=()=>gameMode==='pvp'?turn:'w';
+const humSide=()=>gameMode!=='ai'?turn:'w';
 let halfmove=0,posHist=[];
 let clockDeadline=0,clockTimer=null;
 let level=1,maxUnlocked=1,musicOn=true,known={};
@@ -386,7 +384,7 @@ for(let i=0;i<64;i++){
   boardEl.appendChild(d);sqEls.push(d);
 }
 function render(){
-  flipped=gameMode==='pvp'&&turn==='b';
+  flipped=gameMode==='pvp2'&&turn==='b';
   const showLbl=new Set();
   if(sel>=0){targets.forEach(t=>showLbl.add(t));showLbl.add(sel);}
   legalMoves(board,humSide()).forEach(m=>showLbl.add(m.f));
@@ -409,7 +407,6 @@ function render(){
     d.className=cls;
   }
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
-  $('bMus').textContent='🎵 Nhạc: '+(musicOn?'Bật':'Tắt');
   $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
   $('bHint').style.display=(gameMode==='ai'&&level>=121)?'':'none';
 }
@@ -476,7 +473,7 @@ function afterMove(side){
   if(!moves.length){
     over=true;stopClock();stopVoice();render();
     if(chk){
-      if(gameMode==='pvp'){setStatus('🎉 Chiếu hết!');endBox('🏆 Chiếu hết!','Bên '+(side==='w'?'Trắng':'Đen')+' thắng ván này.');}
+      if(gameMode!=='ai'){setStatus('🎉 Chiếu hết!');endBox('🏆 Chiếu hết!','Bên '+(side==='w'?'Trắng':'Đen')+' thắng ván này.');}
       else if(side==='w'){setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
       else{setStatus('Máy chiếu hết. Bé thua ván này.');onLose();}
     }else{
@@ -505,7 +502,7 @@ function afterMove(side){
     sel=-1;targets=[];$('heard').textContent='';
     startClock();
     if(voiceMode||voiceResume){voiceResume=false;setTimeout(()=>startVoice(false),300);}
-    setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Chiếu tướng!':(gameMode==='pvp'?(turn==='w'?'Đến lượt bên Trắng.':'Đến lượt bên Đen.'):'Đến lượt bé (quân Trắng).')));
+    setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Chiếu tướng!':(gameMode!=='ai'?(turn==='w'?'Đến lượt bên Trắng.':'Đến lượt bên Đen.'):'Đến lượt bé (quân Trắng).')));
     render();
   }
 }
@@ -543,12 +540,14 @@ function drawBox(key){
 function openMode(){
   openBox(`<div class="big">Chọn cách chơi</div>
     <div class="row" style="flex-direction:column;gap:10px">
-      <button id="bmAi">🤖 Chơi với máy</button>
-      <button id="bmPvp" class="alt">👥 Hai người trên một máy</button>
+      <button id="bmAi">🤖 1 người chơi (với máy)</button>
+      <button id="bmSide" class="alt">👥 2 người, ngồi cùng phía</button>
+      <button id="bmFace" class="alt">👥 2 người, ngồi đối diện</button>
     </div>
-    <p style="font-size:13px;color:#6b6578;margin-top:12px">Chơi với máy có thử kiểm tra cửu chương và giọng bé. Hai người thì không có kiểm tra, mỗi người đi quân của mình theo lượt.</p>`);
+    <p style="font-size:13px;color:#6b6578;margin-top:12px">Ngồi cùng phía: bàn cờ giữ nguyên như khi chơi một mình. Ngồi đối diện: bàn cờ xoay theo bên đang đi để quân luôn ở phía người chơi.</p>`);
   $('bmAi').onclick=()=>{gameMode='ai';closeBox();newGame();startGate();};
-  $('bmPvp').onclick=()=>{gameMode='pvp';closeBox();newGame();if(musicOn)startMusic();};
+  $('bmSide').onclick=()=>{gameMode='pvp1';closeBox();newGame();};
+  $('bmFace').onclick=()=>{gameMode='pvp2';closeBox();newGame();};
 }
 $('bMode').onclick=openMode;
 function onWin(){
@@ -579,7 +578,7 @@ function newGame(){
   $('heard').textContent='';
   hintMove=null;
   render();
-  if(studyDue&&pSec>=30*60){openStudy();return;}
+  if(studyDue&&pSec>=30*60&&gameMode==='ai'){openStudy();return;}
   if(!$('ov').classList.contains('on')){startClock();if(voiceMode)startVoice();}
 }
 
@@ -751,6 +750,7 @@ function switchTrack(){
   },400);
 }
 function startMusic(){
+  return; // nhạc nền đã bỏ
   try{
     if(!actx){
       actx=new(window.AudioContext||window.webkitAudioContext)();
@@ -1228,7 +1228,6 @@ function releaseVoice(){if(voiceRec&&voiceActive){try{voiceRec.stop();}catch(e){
 $('bMic').onclick=()=>{ if(voicePush)return; if(voiceActive)stopVoice(); else startVoice(true); };
 $('bMic').addEventListener('pointerdown',e=>{ if(voicePush){e.preventDefault();startVoice(true);} });
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('bMic').addEventListener(ev,()=>{ if(voicePush)releaseVoice(); }));
-$('bVT').onclick=openEnroll;
 
 $('bVoice').onclick=()=>{
   voiceMode=!voiceMode;
@@ -1250,12 +1249,6 @@ $('mv').onkeydown=e=>{if(e.key==='Enter')typedMove();};
 /* ---------- nút điều khiển ---------- */
 $('bLv').onclick=openLevels;
 $('bNew').onclick=()=>{newGame();};
-$('bMus').onclick=()=>{
-  musicOn=!musicOn;save();
-  if(musicOn)startMusic();
-  else if(master)master.gain.setTargetAtTime(0,actx.currentTime,0.2);
-  render();
-};
 $('bAcc').onclick=()=>{
   stopPlayTimer();stopClock();cur=null;
   openAuth();
