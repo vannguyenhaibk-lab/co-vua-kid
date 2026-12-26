@@ -58,20 +58,32 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
 .wd{font-size:20px!important}
 .picked{box-shadow:inset 0 0 0 4px var(--ac)!important}
 .ok{background:#2a9d4b!important;color:#fff!important}
+#wrap{display:flex;flex-direction:column;align-items:center;width:100%}
+#left{display:flex;justify-content:center;width:100%}
+#right{display:flex;flex-direction:column;align-items:center;width:100%;max-width:520px}
+.sq.hint{box-shadow:inset 0 0 0 5px #ff9f1c}
+@media (orientation:landscape) and (max-height:700px){
+  #wrap{flex-direction:row;align-items:center;justify-content:center;gap:16px}
+  #left{width:auto}
+  #right{width:360px;max-width:360px}
+  #board{width:min(calc(100vh - 40px),58vw)}
+  h1{font-size:18px;margin:4px 0 6px}
+}
 </style>
 </head>
 <body>
-<h1>♞ Cờ Vua Bé Yêu ♜</h1>
+<div id="wrap"><div id="left"><div id="board"></div></div><div id="right"><h1>♞ Cờ Vua Bé Yêu ♜</h1>
 <div class="top">
   <button id="bLv" class="alt">Cấp: 1</button>
   <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
   <button id="bVoice" class="alt">🎙️ Giọng nói: Tắt</button>
   <button id="bVT" class="alt">🧪 Thử giọng</button>
   <button id="bNew" class="alt">Làm lại ván</button>
+  <button id="bHint" class="alt">💡 Gợi ý</button>
+  <button id="bLesson" class="alt">📚 Bài học</button>
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
   <button id="bMode" class="alt">👥 Chế độ chơi</button>
 </div>
-<div id="board"></div>
 <div id="status"></div>
 <div id="clock"></div>
 <div id="ptime" style="font-size:14px;color:#6b6578;min-height:18px;text-align:center"></div>
@@ -80,7 +92,7 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bMic">🎤 Nói nước đi</button>
   <input id="mv" placeholder="vd: e2 e4" autocomplete="off" aria-label="Nhập nước đi">
   <button id="bGo" class="alt">Đi</button>
-</div>
+</div></div></div>
 <div id="alert" style="display:none;position:fixed;left:8px;right:8px;top:8px;z-index:20;border-radius:16px;padding:14px;box-shadow:0 6px 20px #0005;font-weight:700;line-height:1.5"></div>
 <div id="ov" role="dialog" aria-modal="true"><div id="box"></div></div>
 
@@ -96,7 +108,7 @@ const MAXL=218;
 const MOVE_LIMIT=60; // giây suy nghĩ cho mỗi nước đi của bé
 const TICK_MS=25;     // mỗi bước hoạt ảnh
 let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1,flipped=false;
-let gameMode='ai',voiceResume=false; // 'ai' = chơi với máy, 'pvp' = hai người trên một máy
+let gameMode='ai',voiceResume=false,hintMove=null,studyDue=false; // 'ai' = chơi với máy, 'pvp' = hai người trên một máy
 const humSide=()=>gameMode==='pvp'?turn:'w';
 let halfmove=0,posHist=[];
 let clockDeadline=0,clockTimer=null;
@@ -128,6 +140,7 @@ function enterAccount(key){
   vp=d.vp||null;
   vt=d.vt||0.9;
   pDay=d.pd||'';pSec=d.ps||0;pAlerted=d.al||[];pRed=d.rl||0;
+  studyDue=false;hintMove=null;
   startPlayTimer();
   newGame();      // lúc này hộp đăng nhập còn mở nên đồng hồ chưa chạy
   closeBox();
@@ -359,6 +372,7 @@ function doMove(m,side){
   const pawn=board[m.f].t==='p';
   board=applyMove(board,m);
   last=[m.f,m.to];
+  hintMove=null;
   halfmove=(capture||pawn)?0:halfmove+1;
   if(side==='w')aiNote='';
   afterMove(side);
@@ -384,6 +398,7 @@ function render(){
     if(last&&(last[0]===i||last[1]===i))cls+=' last';
     if(i===sel)cls+=' sel';
     if(i===chkIdx)cls+=' chk';
+    if(hintMove&&(i===hintMove.f||i===hintMove.to))cls+=' hint';
     d.innerHTML='';
     if(showLbl.has(i)){const lb=document.createElement('span');lb.className='lb';lb.textContent=sqName(i);d.appendChild(lb);}
     if(p&&i!==animFrom){const s=document.createElement('span');s.className='pc '+p.c;s.textContent=GL[p.c][p.t];d.appendChild(s);}
@@ -396,6 +411,7 @@ function render(){
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
   $('bMus').textContent='🎵 Nhạc: '+(musicOn?'Bật':'Tắt');
   $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
+  $('bHint').style.display=(gameMode==='ai'&&level>=121)?'':'none';
 }
 function setStatus(t){$('status').textContent=t;}
 function click(i){
@@ -498,6 +514,7 @@ function afterMove(side){
 function openBox(html){$('box').innerHTML=html;$('ov').classList.add('on');}
 function closeBox(){$('ov').classList.remove('on');}
 function endBox(title,msg){
+  studyDue=true;
   openBox(`<div class="big">${title}</div><p>${msg}</p><div class="row"><button id="br">Chơi lại</button><button id="bl" class="alt">Chọn cấp</button></div>`);
   $('br').onclick=()=>{closeBox();newGame();};
   $('bl').onclick=openLevels;
@@ -510,6 +527,7 @@ const DRAW_INFO={
   repeat:{title:'🤝 Ván cờ hòa',why:'Cùng một thế cờ xuất hiện 3 lần. Luật cho phép hòa để tránh lặp lại mãi.'}
 };
 function drawBox(key){
+  studyDue=true;
   const info=DRAW_INFO[key];
   over=true;busy=false;stopClock();stopVoice();
   setStatus('🤝 Ván cờ hòa. Bé xem lại thông báo nhé.');
@@ -534,6 +552,7 @@ function openMode(){
 }
 $('bMode').onclick=openMode;
 function onWin(){
+  studyDue=true;
   if(level===maxUnlocked&&level<MAXL){maxUnlocked=level+1;save();}
   const next=level<MAXL;
   openBox(`<div class="big">🏆 Giỏi quá!</div><p>Bé đã thắng cấp ${level}.${next?` Đã mở khóa cấp ${level+1}.`:' Bé đã hoàn thành cả 218 cấp!'}</p><div class="row">${next?'<button id="bn">Cấp tiếp theo</button>':''}<button id="bl" class="alt">Chọn cấp</button></div>`);
@@ -558,7 +577,9 @@ function newGame(){
   halfmove=0;posHist=[posKey()];
   setStatus('Cấp '+level+' · Bé đi quân Trắng trước');
   $('heard').textContent='';
+  hintMove=null;
   render();
+  if(studyDue&&pSec>=30*60){openStudy();return;}
   if(!$('ov').classList.contains('on')){startClock();if(voiceMode)startVoice();}
 }
 
@@ -786,6 +807,55 @@ function squaresIn(text){
   }
   return out;
 }
+/* ---------- bài tập sau mỗi ván: dưới 60 phút là 3 phép tính, từ 60 phút là 3 câu tiếng Anh ---------- */
+function openStudy(){
+  studyDue=false;
+  if(pSec>=60*60)showEnglish();
+  else showMath();
+}
+
+/* ---------- gợi ý nước đi và giải thích ---------- */
+function describeMove(m,b){
+  const piece=b[m.f],nm=PN[piece.t];
+  const reasons=[];
+  const nb=applyMove(b,m);
+  if(m.promo)reasons.push('phong tốt thành '+PN[m.pt||'q']);
+  if(m.castle)reasons.push('nhập thành để vua an toàn và đưa xe vào trung tâm');
+  if(b[m.to]||m.ep)reasons.push('ăn quân '+PN[(b[m.to]||{t:'p'}).t]+' của đối phương');
+  if(piece.t==='p'&&Math.abs((m.to>>3)-(m.f>>3))===2)reasons.push('tốt tiến hai ô để chiếm trung tâm');
+  if((piece.t==='n'||piece.t==='b')&&(m.f>>3)===7)reasons.push('đưa quân ra khỏi hàng đầu để tham gia trận đánh');
+  if(attacked(nb,kingIdx(nb,'b'),'w'))reasons.push('chiếu vua đối phương');
+  if(!reasons.length)reasons.push('cải thiện vị trí quân và kiểm soát các ô trung tâm');
+  return `${nm} ${sqName(m.f)} đi ${sqName(m.to)}: ${reasons.join('; ')}.`;
+}
+function giveHint(){
+  if(gameMode!=='ai'||over||busy||turn!=='w')return;
+  let best=null,bs=-Infinity;
+  for(const m of legalMoves(board,'w')){
+    const nb=applyMove(board,m);
+    const sc=-search(nb,'b',2,-Infinity,Infinity,1);
+    if(sc>bs){bs=sc;best=m;}
+  }
+  if(!best)return;
+  hintMove=best;
+  setStatus('💡 Gợi ý: '+describeMove(best,board));
+  render();
+}
+function showLesson(){
+  openBox(`<div class="big">📚 Bài học</div>
+    <div style="text-align:left;line-height:1.6;font-size:15px">
+    <p><b>1. Khai cuộc:</b> Đi tốt e4 hoặc d4 để mở đường cho tượng và hậu. Ví dụ 1.e4 e5 2.Mf3 Mc6 3.Tc4 là một khai cuộc thường gặp.</p>
+    <p><b>2. Phát triển quân:</b> Đưa mã và tượng ra khỏi hàng đầu sớm, rồi nhập thành để bảo vệ vua.</p>
+    <p><b>3. Đừng đưa hậu ra quá sớm:</b> Hậu dễ bị đuổi đi bằng tốt hoặc mã.</p>
+    <p><b>4. Kiểm tra quân đứng:</b> Trước mỗi nước đi, hỏi: quân nào của mình đang bị ăn, và quân nào của đối phương có thể bị ăn?</p>
+    <p><b>5. Chiếu hết đơn giản:</b> Phối hợp xe và hậu để dồn vua đối phương vào góc.</p>
+    </div>
+    <div class="row"><button id="blc" class="alt">Đóng</button></div>`);
+  $('blc').onclick=closeBox;
+}
+$('bHint').onclick=giveHint;
+$('bLesson').onclick=showLesson;
+
 /* ---------- thời gian chơi: nhắc nghỉ mắt ---------- */
 function todayStr(){
   const d=new Date();
