@@ -20,7 +20,7 @@ button.alt{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px #d9d2c2}
 button:disabled{opacity:.45;cursor:default}
 button:disabled.ok{opacity:1}
 button:focus-visible,input:focus-visible{outline:3px solid #ff9f1c;outline-offset:2px}
-#board{position:relative;display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size;width:min(94vw,max(200px,calc(100vh - 280px)),640px);width:min(94vw,max(200px,calc(100dvh - 280px)),640px);border:6px solid #3b2414;border-radius:10px;overflow:hidden;box-shadow:0 8px 20px #0002}
+#board{position:relative;display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size;width:min(94vw,max(200px,calc(100vh - 280px)));width:min(94vw,max(200px,calc(100dvh - 280px)));border:6px solid #3b2414;border-radius:10px;overflow:hidden;box-shadow:0 8px 20px #0002}
 .sq{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:min(10vw,44px);font-size:calc(100cqw / 8 * 0.8);position:relative;cursor:pointer;user-select:none;line-height:1}
 .sq.l{background:var(--lt)}
 .sq.d{background:var(--dk)}
@@ -95,7 +95,7 @@ const tierOf=L=>TIERS.find(t=>L<=t[0])[1];
 const MAXL=218;
 const MOVE_LIMIT=60; // giây suy nghĩ cho mỗi nước đi của bé
 const TICK_MS=25;     // mỗi bước hoạt ảnh
-let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1;
+let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1,flipped=false;
 let gameMode='ai',voiceResume=false; // 'ai' = chơi với máy, 'pvp' = hai người trên một máy
 const humSide=()=>gameMode==='pvp'?turn:'w';
 let halfmove=0,posHist=[];
@@ -325,7 +325,8 @@ function aiMove(){
 
 /* ---------- hoạt ảnh di chuyển: 20 đến 40 bước tùy khoảng cách ---------- */
 function animateMove(m,done){
-  const r0=m.f>>3,c0=m.f&7,r1=m.to>>3,c1=m.to&7;
+  const fl=flipped;
+  const r0=fl?7-(m.f>>3):m.f>>3,c0=fl?7-(m.f&7):m.f&7,r1=fl?7-(m.to>>3):m.to>>3,c1=fl?7-(m.to&7):m.to&7;
   const dist=Math.max(Math.abs(r1-r0),Math.abs(c1-c0));
   const N=20+Math.round((dist-1)*20/6);
   const p=board[m.f];
@@ -367,16 +368,18 @@ function doMove(m,side){
 const boardEl=$('board'),sqEls=[];
 for(let i=0;i<64;i++){
   const d=document.createElement('div');
-  d.className='sq';d.onclick=()=>click(i);
+  d.className='sq';d.onclick=()=>click(flipped?63-i:i);
   boardEl.appendChild(d);sqEls.push(d);
 }
 function render(){
+  flipped=gameMode==='pvp'&&turn==='b';
   const showLbl=new Set();
   if(sel>=0){targets.forEach(t=>showLbl.add(t));showLbl.add(sel);}
   legalMoves(board,humSide()).forEach(m=>showLbl.add(m.f));
   const chkIdx=attacked(board,kingIdx(board,turn),other(turn))?kingIdx(board,turn):-1;
-  for(let i=0;i<64;i++){
-    const r=i>>3,c=i&7,p=board[i],d=sqEls[i];
+  for(let v=0;v<64;v++){
+    const i=flipped?63-v:v;
+    const r=i>>3,c=i&7,p=board[i],d=sqEls[v];
     let cls='sq '+((r+c)%2?'d':'l');
     if(last&&(last[0]===i||last[1]===i))cls+=' last';
     if(i===sel)cls+=' sel';
