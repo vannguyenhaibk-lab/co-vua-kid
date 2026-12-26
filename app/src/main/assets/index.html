@@ -70,16 +70,19 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bVT" class="alt">🧪 Thử giọng</button>
   <button id="bNew" class="alt">Làm lại ván</button>
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
+  <button id="bMode" class="alt">👥 Chế độ chơi</button>
 </div>
 <div id="board"></div>
 <div id="status"></div>
 <div id="clock"></div>
+<div id="ptime" style="font-size:14px;color:#6b6578;min-height:18px;text-align:center"></div>
 <div id="heard"></div>
 <div class="row">
   <button id="bMic">🎤 Nói nước đi</button>
   <input id="mv" placeholder="vd: e2 e4" autocomplete="off" aria-label="Nhập nước đi">
   <button id="bGo" class="alt">Đi</button>
 </div>
+<div id="alert" style="display:none;position:fixed;left:8px;right:8px;top:8px;z-index:20;border-radius:16px;padding:14px;box-shadow:0 6px 20px #0005;font-weight:700;line-height:1.5"></div>
 <div id="ov" role="dialog" aria-modal="true"><div id="box"></div></div>
 
 <script>
@@ -94,11 +97,14 @@ const MAXL=218;
 const MOVE_LIMIT=60; // giây suy nghĩ cho mỗi nước đi của bé
 const TICK_MS=25;     // mỗi bước hoạt ảnh
 let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',animFrom=-1;
+let gameMode='ai',voiceResume=false; // 'ai' = chơi với máy, 'pvp' = hai người trên một máy
+const humSide=()=>gameMode==='pvp'?turn:'w';
 let halfmove=0,posHist=[];
 let clockDeadline=0,clockTimer=null;
 let level=1,maxUnlocked=1,musicOn=true,known={};
 let voiceMode=false,voicePush=false;
-let vp=null,vt=0.9; // giọng đã thu của bé và độ nhạy (0.80–0.98)
+let vp=null,vt=0.9;
+let pDay='',pSec=0,pAlerted=[],pRed=0,playTimer=null,pTickN=0; // giọng đã thu của bé và độ nhạy (0.80–0.98)
 const MIN_CONF=0.5; // kết quả nhận dạng dưới ngưỡng này bị bỏ qua
 let accounts={},cur=null;
 
@@ -108,7 +114,7 @@ function loadAccounts(){try{accounts=JSON.parse(localStorage.getItem('chessKidAc
 function saveAccounts(){try{localStorage.setItem('chessKidAccounts',JSON.stringify(accounts));}catch(e){}}
 function save(){
   if(!cur||!accounts[cur])return;
-  accounts[cur].data={maxUnlocked,level,music:musicOn,known,voice:voiceMode,voicePush,vp,vt};
+  accounts[cur].data={maxUnlocked,level,music:musicOn,known,voice:voiceMode,voicePush,vp,vt,pd:pDay,ps:pSec,al:pAlerted,rl:pRed};
   saveAccounts();
 }
 function enterAccount(key){
@@ -122,9 +128,11 @@ function enterAccount(key){
   voicePush=!!d.voicePush;
   vp=d.vp||null;
   vt=d.vt||0.9;
+  pDay=d.pd||'';pSec=d.ps||0;pAlerted=d.al||[];pRed=d.rl||0;
+  startPlayTimer();
   newGame();      // lúc này hộp đăng nhập còn mở nên đồng hồ chưa chạy
   closeBox();
-  startGate();
+  openMode();
 }
 function openAuth(){
   const names=Object.values(accounts).map(a=>a.name).join(', ')||'chưa có';
@@ -344,7 +352,7 @@ function animateMove(m,done){
 function playMove(m){
   busy=true;sel=-1;targets=[];
   stopClock();
-  animateMove(m,()=>{busy=false;doMove(m,'w');});
+  animateMove(m,()=>{busy=false;doMove(m,turn);});
 }
 function doMove(m,side){
   const capture=!!board[m.to]||!!m.ep;
@@ -366,7 +374,7 @@ for(let i=0;i<64;i++){
 function render(){
   const showLbl=new Set();
   if(sel>=0){targets.forEach(t=>showLbl.add(t));showLbl.add(sel);}
-  else{legalMoves(board,'w').forEach(m=>showLbl.add(m.f));}
+  legalMoves(board,humSide()).forEach(m=>showLbl.add(m.f));
   const chkIdx=attacked(board,kingIdx(board,turn),other(turn))?kingIdx(board,turn):-1;
   for(let i=0;i<64;i++){
     const r=i>>3,c=i&7,p=board[i],d=sqEls[i];
@@ -390,17 +398,17 @@ function render(){
 }
 function setStatus(t){$('status').textContent=t;}
 function click(i){
-  if(over||busy||turn!=='w')return;
+  if(over||busy||(gameMode==='ai'&&turn!=='w'))return;
   if(sel>=0&&targets.includes(i)){
-    const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===i);
+    const m=legalMoves(board,turn).find(m=>m.f===sel&&m.to===i);
     sel=-1;targets=[];
     if(m){if(m.promo)openPromo(m);else playMove(m);}
     return;
   }
   const p=board[i];
-  if(p&&p.c==='w'){
-    sel=i;targets=legalMoves(board,'w').filter(m=>m.f===i).map(m=>m.to);
-    setStatus(`Đã chọn ${PN[p.t]} trắng ở ô ${sqName(i)}. Chọn ô bé muốn đi.`);
+  if(p&&p.c===turn){
+    sel=i;targets=legalMoves(board,turn).filter(m=>m.f===i).map(m=>m.to);
+    setStatus(`Đã chọn ${PN[p.t]} ${turn==='w'?'trắng':'đen'} ở ô ${sqName(i)}. Chọn ô đi.`);
   }
   else{sel=-1;targets=[];}
   render();
@@ -451,7 +459,8 @@ function afterMove(side){
   if(!moves.length){
     over=true;stopClock();stopVoice();render();
     if(chk){
-      if(side==='w'){setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
+      if(gameMode==='pvp'){setStatus('🎉 Chiếu hết!');endBox('🏆 Chiếu hết!','Bên '+(side==='w'?'Trắng':'Đen')+' thắng ván này.');}
+      else if(side==='w'){setStatus('🎉 Chiếu hết! Bé thắng rồi!');onWin();}
       else{setStatus('Máy chiếu hết. Bé thua ván này.');onLose();}
     }else{
       setStatus('Hòa cờ (hết nước đi).');
@@ -470,7 +479,7 @@ function afterMove(side){
     drawBox(why);
     return;
   }
-  if(turn==='b'){
+  if(turn==='b'&&gameMode==='ai'){
     busy=true;stopClock();
     setStatus(chk?'⚠️ Chiếu tướng! Máy đang nghĩ...':'Máy đang nghĩ...');
     render();
@@ -478,8 +487,8 @@ function afterMove(side){
   }else{
     sel=-1;targets=[];$('heard').textContent='';
     startClock();
-    if(voiceMode)setTimeout(startVoice,300);
-    setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Bé đang bị chiếu tướng!':'Đến lượt bé (quân Trắng).'));
+    if(voiceMode||voiceResume){voiceResume=false;setTimeout(()=>startVoice(false),300);}
+    setStatus((aiNote?aiNote+' ':'')+(chk?'⚠️ Chiếu tướng!':(gameMode==='pvp'?(turn==='w'?'Đến lượt bên Trắng.':'Đến lượt bên Đen.'):'Đến lượt bé (quân Trắng).')));
     render();
   }
 }
@@ -512,6 +521,17 @@ function drawBox(key){
   $('br').onclick=()=>{closeBox();newGame();};
   $('bl').onclick=openLevels;
 }
+function openMode(){
+  openBox(`<div class="big">Chọn cách chơi</div>
+    <div class="row" style="flex-direction:column;gap:10px">
+      <button id="bmAi">🤖 Chơi với máy</button>
+      <button id="bmPvp" class="alt">👥 Hai người trên một máy</button>
+    </div>
+    <p style="font-size:13px;color:#6b6578;margin-top:12px">Chơi với máy có thử kiểm tra cửu chương và giọng bé. Hai người thì không có kiểm tra, mỗi người đi quân của mình theo lượt.</p>`);
+  $('bmAi').onclick=()=>{gameMode='ai';closeBox();newGame();startGate();};
+  $('bmPvp').onclick=()=>{gameMode='pvp';closeBox();newGame();if(musicOn)startMusic();};
+}
+$('bMode').onclick=openMode;
 function onWin(){
   if(level===maxUnlocked&&level<MAXL){maxUnlocked=level+1;save();}
   const next=level<MAXL;
@@ -738,7 +758,7 @@ function parseMove(text){
 }
 function tryMove(text){
   const p=parseMove(text);if(!p)return false;
-  const m=legalMoves(board,'w').find(m=>m.f===p.f&&m.to===p.t);
+  const m=legalMoves(board,humSide()).find(m=>m.f===p.f&&m.to===p.t);
   if(!m)return false;
   sel=-1;targets=[];
   if(m.promo)openPromo(m);else playMove(m);
@@ -765,8 +785,64 @@ function squaresIn(text){
   }
   return out;
 }
+/* ---------- thời gian chơi: nhắc nghỉ mắt ---------- */
+function todayStr(){
+  const d=new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function startPlayTimer(){
+  if(playTimer)clearInterval(playTimer);
+  playTimer=setInterval(playTick,1000);
+  playTick();
+}
+function stopPlayTimer(){
+  if(playTimer)clearInterval(playTimer);
+  playTimer=null;
+  save();
+}
+function playTick(){
+  if(!cur)return;
+  const today=todayStr();
+  if(pDay!==today){pDay=today;pSec=0;pAlerted=[];pRed=0;}
+  if(document.visibilityState==='visible'){pSec++;pTickN++;}
+  const mins=Math.floor(pSec/60);
+  $('ptime').textContent='Đã chơi hôm nay: '+mins+' phút';
+  checkPlayAlerts(mins);
+  if(pTickN%30===0)save();
+}
+function checkPlayAlerts(mins){
+  for(const t of [30,40,50]){
+    if(mins>=t&&!pAlerted.includes(t)){pAlerted.push(t);showPlayAlert(t);return;}
+  }
+  if(mins>=60){
+    const b=60+5*Math.floor((mins-60)/5);
+    if(b>pRed){pRed=b;showRedAlert(b);}
+  }
+}
+const EYE_TIP='Ngồi cách màn hình khoảng 40 cm, nhìn ra xa 6 m trong 20 giây sau mỗi 20 phút, và chớp mắt thường xuyên.';
+function showPlayAlert(t){
+  const msg={
+    30:'Bé đã chơi 30 phút rồi. Nghỉ mắt một chút: nhìn ra xa và chớp mắt nhiều lần.',
+    40:'Bé đã chơi 40 phút. Mắt có thể bắt đầu mỏi, khô và đau đầu. Nên nghỉ khoảng 5 phút và uống nước.',
+    50:'Bé đã chơi 50 phút. Nên nghỉ ngơi ngay để tránh mỏi mắt, đau đầu và ảnh hưởng đến giấc ngủ.'
+  }[t];
+  showAlert(`<div>⏰ ${msg}</div><div style="font-weight:400;font-size:14px;margin-top:6px">${EYE_TIP}</div>`,false);
+}
+function showRedAlert(b){
+  showAlert(`<div style="font-size:18px">🛑 Bé đã chơi ${b} phút, đã quá 60 phút!</div>
+    <div style="margin-top:6px">Bé cần dừng lại để bảo vệ đôi mắt: đứng dậy, đi ra ngoài, nhìn xa và uống nước. App sẽ nhắc lại sau mỗi 5 phút.</div>`,true);
+}
+function showAlert(html,red){
+  const el=$('alert');
+  el.style.background=red?'#b3261e':'#fff';
+  el.style.color=red?'#fff':'#2e2a3d';
+  el.innerHTML=html+`<div class="row"><button id="alOk" style="background:${red?'#fff':'#3d7bd9'};color:${red?'#b3261e':'#fff'}">${red?'Con đã nghỉ':'Đã hiểu'}</button></div>`;
+  el.style.display='block';
+  $('alOk').onclick=()=>{el.style.display='none';};
+}
+
 /* ---------- nhận dạng giọng bé (đặc trưng âm thanh tự tính, không cần file mô hình) ---------- */
-const ENERGY_MIN=0.01, BANDS=16;
+const ENERGY_MIN=0.003, BANDS=16;
 let audioCtx=null,analyser=null,micStream=null,frameTimer=null;
 const frames=[];
 // Mỗi khung âm thanh: năng lượng, 16 dải tần (dB) và cao độ
@@ -809,27 +885,43 @@ function vecOf(b){
   return v.map(x=>x/nr);
 }
 function cosine(a,b){let t=0;for(let i=0;i<a.length;i++)t+=a[i]*b[i];return t;}
+let micErr='';
+// Tắt hẳn micro và luồng phân tích cũ, để lần thu mới bắt đầu sạch
+function releaseMic(){
+  if(frameTimer){clearInterval(frameTimer);frameTimer=null;}
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null;}
+  analyser=null;
+  frames.length=0;
+}
 async function ensureMic(){
   if(analyser)return true;
   try{
+    // Tạo bối cảnh âm thanh ngay trong thao tác bấm nút để trình duyệt không chặn
+    audioCtx=audioCtx||new(window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==='suspended')await audioCtx.resume();
     micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-    audioCtx=new(window.AudioContext||window.webkitAudioContext)();
     const src=audioCtx.createMediaStreamSource(micStream);
-    analyser=audioCtx.createAnalyser();
-    analyser.fftSize=2048;
-    src.connect(analyser);
-    const tBuf=new Float32Array(analyser.fftSize),fBuf=new Float32Array(analyser.frequencyBinCount);
+    const an=audioCtx.createAnalyser();
+    an.fftSize=2048;
+    // Nối qua nút âm lượng 0 để trình duyệt xử lý âm thanh, nhưng không phát ra loa
+    const mute=audioCtx.createGain();
+    mute.gain.value=0;
+    src.connect(an);an.connect(mute);mute.connect(audioCtx.destination);
+    analyser=an;
+    const tBuf=new Float32Array(an.fftSize),fBuf=new Float32Array(an.frequencyBinCount);
     const sr=audioCtx.sampleRate;
     frameTimer=setInterval(()=>{
-      analyser.getFloatTimeDomainData(tBuf);
-      analyser.getFloatFrequencyData(fBuf);
+      an.getFloatTimeDomainData(tBuf);
+      an.getFloatFrequencyData(fBuf);
       const ft=frameFeatures(tBuf,fBuf,sr);
       ft.t=Date.now();
       frames.push(ft);
       while(frames.length&&Date.now()-frames[0].t>5000)frames.shift();
     },50);
+    micErr='';
     return true;
   }catch(err){
+    micErr=(err&&err.name)||'';
     analyser=null;
     return false;
   }
@@ -860,16 +952,47 @@ function openEnroll(){
   $('vgo').onclick=enrollVoice;
 }
 async function enrollVoice(){
+  stopVoice();
+  releaseMic();
+  await enrollCore();
+  if(!vp)releaseMic();
+}
+async function enrollCore(){
   $('vgo').disabled=true;
   $('vmsg').textContent='Đang mở micro...';
   const ok=await ensureMic();
-  if(!ok){$('vmsg').textContent='Không mở được micro. Bé cần cho phép dùng micro rồi thử lại.';$('vgo').disabled=false;return;}
-  $('vmsg').textContent='Bé đọc bây giờ...';
+  if(!ok){
+    $('vmsg').textContent=micErr==='NotAllowedError'
+      ?'Chưa cho phép dùng micro. Hãy bật quyền micro cho app rồi thử lại.'
+      :'Không mở được micro. Hãy đóng các app đang dùng micro rồi thử lại.';
+    $('vgo').disabled=false;
+    return;
+  }
+  const track=micStream&&micStream.getAudioTracks()[0];
+  if(!track||track.muted||track.readyState!=='live'){
+    releaseMic();
+    $('vmsg').textContent='Micro đang bị ứng dụng khác dùng. Hãy đóng ứng dụng đó rồi thử lại.';
+    $('vgo').disabled=false;
+    return;
+  }
   const start=Date.now();
+  $('vmsg').textContent='Bé đọc bây giờ...';
+  const tick=setInterval(()=>{
+    const pk=frames.filter(f=>f.t>=start).reduce((m,f)=>Math.max(m,f.e),0);
+    $('vmsg').textContent='Bé đọc bây giờ... '+(pk>ENERGY_MIN?'(đang nghe thấy giọng)':'(chưa nghe thấy âm thanh)');
+  },1000);
   await new Promise(r=>setTimeout(r,8000));
-  const got=frames.filter(f=>f.t>=start&&f.e>ENERGY_MIN);
+  clearInterval(tick);
+  const seg=frames.filter(f=>f.t>=start);
+  const peak=seg.reduce((m,f)=>Math.max(m,f.e),0);
+  if(peak<=0.0005){
+    $('vmsg').textContent='Micro không thu được âm thanh. Kiểm tra quyền micro và thử lại.';
+    $('vgo').disabled=false;
+    return;
+  }
+  const got=seg.filter(f=>f.e>ENERGY_MIN);
   if(got.length<40){
-    $('vmsg').textContent='Chưa nghe đủ giọng. Bé đọc to và rõ hơn rồi thử lại.';
+    $('vmsg').textContent='Nghe được ít giọng. Bé đọc to và rõ hơn, gần micro hơn, rồi thử lại.';
     $('vgo').disabled=false;
     return;
   }
@@ -883,7 +1006,7 @@ async function enrollVoice(){
 function startVoice(manual){
   if(voiceActive)return;
   if(voicePush&&!manual)return;
-  ensureMic();
+  if(vp)ensureMic();
   if(!SR){$('heard').textContent='Trình duyệt này chưa nghe được giọng nói. Bé gõ nước đi ở ô bên cạnh nhé.';return;}
   voiceActive=true;
   $('bMic').textContent=voicePush?'🎙️ Đang nghe...':'⏹️ Dừng nghe';
@@ -912,7 +1035,7 @@ function openRecognizer(){
         $('heard').textContent='Nghe chưa rõ, bé nói lại nhé.';
         continue;
       }
-      if(!speakerOK()){$('heard').textContent='Giọng này chưa được nhận diện';continue;}
+      if(gameMode==='ai'&&!speakerOK()){$('heard').textContent='Giọng này chưa được nhận diện';continue;}
       $('heard').textContent='Nghe được: "'+text+'"';
       handleVoice(text);
       if(!voiceActive)return;
@@ -933,6 +1056,8 @@ function openRecognizer(){
 function commitMove(m){
   sel=-1;targets=[];
   ignoreUntil=Date.now()+600;
+  voiceResume=voiceActive||voiceMode;
+  stopVoice();
   if(m.promo)openPromo(m);else playMove(m);
 }
 // Chỉ nhận ô nằm trong phạm vi của bước đang chờ:
@@ -942,12 +1067,12 @@ function commitMove(m){
 function handleVoice(text){
   if(!voiceActive)return;
   const now=Date.now();
-  if(over||busy||turn!=='w'||now<ignoreUntil)return;
+  if(over||busy||(gameMode==='ai'&&turn!=='w')||now<ignoreUntil)return;
   if($('ov').classList.contains('on'))return;
   let sqs=squaresIn(text);
   sqs=sqs.filter((x,i)=>i===0||x!==sqs[i-1]);
   if(!sqs.length)return;
-  const moves=legalMoves(board,'w');
+  const moves=legalMoves(board,humSide());
   if(sel>=0){
     const valid=sqs.filter(x=>targets.includes(x));
     if(valid.length){
@@ -1001,7 +1126,7 @@ $('bVoice').onclick=()=>{
 
 function typedMove(){
   const v=$('mv').value;if(!v.trim())return;
-  if(over||busy||turn!=='w'){setStatus('Chờ đến lượt bé nhé!');return;}
+  if(over||busy||(gameMode==='ai'&&turn!=='w')){setStatus('Chờ đến lượt bé nhé!');return;}
   if(tryMove(v))$('mv').value='';
   else setStatus('Nước đi không hợp lệ. Ví dụ: e2 e4');
 }
@@ -1018,7 +1143,7 @@ $('bMus').onclick=()=>{
   render();
 };
 $('bAcc').onclick=()=>{
-  save();stopClock();cur=null;
+  stopPlayTimer();stopClock();cur=null;
   openAuth();
 };
 
