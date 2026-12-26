@@ -66,6 +66,8 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bLv" class="alt">Cấp: 1</button>
   <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
   <button id="bVoice" class="alt">🎙️ Giọng nói: Tắt</button>
+  <button id="bPush" class="alt">👆 Giữ để nói: Tắt</button>
+  <button id="bVT" class="alt">🧪 Thử giọng</button>
   <button id="bNew" class="alt">Làm lại ván</button>
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
 </div>
@@ -95,7 +97,9 @@ let board,turn='w',sel=-1,targets=[],last=null,over=false,busy=false,aiNote='',a
 let halfmove=0,posHist=[];
 let clockDeadline=0,clockTimer=null;
 let level=1,maxUnlocked=1,musicOn=true,known={};
-let voiceMode=false;
+let voiceMode=false,voicePush=false;
+let vp=null,vt=0.9; // giọng đã thu của bé và độ nhạy (0.80–0.98)
+const MIN_CONF=0.5; // kết quả nhận dạng dưới ngưỡng này bị bỏ qua
 let accounts={},cur=null;
 
 /* ---------- tài khoản (lưu trên thiết bị) ---------- */
@@ -104,7 +108,7 @@ function loadAccounts(){try{accounts=JSON.parse(localStorage.getItem('chessKidAc
 function saveAccounts(){try{localStorage.setItem('chessKidAccounts',JSON.stringify(accounts));}catch(e){}}
 function save(){
   if(!cur||!accounts[cur])return;
-  accounts[cur].data={maxUnlocked,level,music:musicOn,known,voice:voiceMode};
+  accounts[cur].data={maxUnlocked,level,music:musicOn,known,voice:voiceMode,voicePush,vp,vt};
   saveAccounts();
 }
 function enterAccount(key){
@@ -115,6 +119,9 @@ function enterAccount(key){
   musicOn=d.music!==false;
   known=d.known||{};
   voiceMode=!!d.voice;
+  voicePush=!!d.voicePush;
+  vp=d.vp||null;
+  vt=d.vt||0.9;
   newGame();      // lúc này hộp đăng nhập còn mở nên đồng hồ chưa chạy
   closeBox();
   startGate();
@@ -379,6 +386,7 @@ function render(){
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
   $('bMus').textContent='🎵 Nhạc: '+(musicOn?'Bật':'Tắt');
   $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
+  $('bPush').textContent='👆 Giữ để nói: '+(voicePush?'Bật':'Tắt');
 }
 function setStatus(t){$('status').textContent=t;}
 function click(i){
@@ -757,11 +765,128 @@ function squaresIn(text){
   }
   return out;
 }
-function startVoice(){
+/* ---------- nhận dạng giọng bé (đặc trưng âm thanh tự tính, không cần file mô hình) ---------- */
+const ENERGY_MIN=0.01, BANDS=16;
+let audioCtx=null,analyser=null,micStream=null,frameTimer=null;
+const frames=[];
+// Mỗi khung âm thanh: năng lượng, 16 dải tần (dB) và cao độ
+function frameFeatures(tBuf,fBuf,sr){
+  let s=0;for(let i=0;i<tBuf.length;i++)s+=tBuf[i]*tBuf[i];
+  const e=Math.sqrt(s/tBuf.length);
+  const bin=sr/2/fBuf.length, lo=100, hi=4000;
+  const b=[];
+  for(let k=0;k<BANDS;k++){
+    const f1=lo*Math.pow(hi/lo,k/BANDS), f2=lo*Math.pow(hi/lo,(k+1)/BANDS);
+    const i1=Math.max(1,Math.floor(f1/bin)), i2=Math.max(i1+1,Math.floor(f2/bin));
+    let sum=0,n=0;
+    for(let i=i1;i<i2&&i<fBuf.length;i++){sum+=fBuf[i];n++;}
+    b.push(n?sum/n:-200);
+  }
+  let f=0;
+  if(e>ENERGY_MIN){
+    const minL=Math.floor(sr/400), maxL=Math.min(Math.floor(sr/80),Math.floor(tBuf.length/2));
+    let best=0,bestL=0;
+    for(let L=minL;L<=maxL;L++){
+      let c=0;
+      for(let i=0;i+L<tBuf.length;i++)c+=tBuf[i]*tBuf[i+L];
+      if(c>best){best=c;bestL=L;}
+    }
+    if(bestL)f=sr/bestL;
+  }
+  return {e,b,f};
+}
+function avgFeat(list){
+  const n=list.length, b=new Array(BANDS).fill(0);
+  list.forEach(x=>x.b.forEach((v,k)=>{b[k]+=v/n;}));
+  const fs=list.map(x=>x.f).filter(x=>x>0).sort((p,q)=>p-q);
+  return {b,f:fs.length?fs[Math.floor(fs.length/2)]:0};
+}
+// Chuẩn hóa để giảm ảnh hưởng của micro và độ to
+function vecOf(b){
+  const m=b.reduce((p,q)=>p+q,0)/b.length;
+  const v=b.map(x=>x-m);
+  const nr=Math.sqrt(v.reduce((p,q)=>p+q*q,0))||1;
+  return v.map(x=>x/nr);
+}
+function cosine(a,b){let t=0;for(let i=0;i<a.length;i++)t+=a[i]*b[i];return t;}
+async function ensureMic(){
+  if(analyser)return true;
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+    const src=audioCtx.createMediaStreamSource(micStream);
+    analyser=audioCtx.createAnalyser();
+    analyser.fftSize=2048;
+    src.connect(analyser);
+    const tBuf=new Float32Array(analyser.fftSize),fBuf=new Float32Array(analyser.frequencyBinCount);
+    const sr=audioCtx.sampleRate;
+    frameTimer=setInterval(()=>{
+      analyser.getFloatTimeDomainData(tBuf);
+      analyser.getFloatFrequencyData(fBuf);
+      const ft=frameFeatures(tBuf,fBuf,sr);
+      ft.t=Date.now();
+      frames.push(ft);
+      while(frames.length&&Date.now()-frames[0].t>5000)frames.shift();
+    },50);
+    return true;
+  }catch(err){
+    analyser=null;
+    return false;
+  }
+}
+// Kiểm tra 2,5 giây gần nhất có khớp giọng bé không
+function speakerOK(){
+  if(!vp)return true;
+  if(!analyser)return false;
+  const now=Date.now();
+  const voiced=frames.filter(f=>now-f.t<=2500&&f.e>ENERGY_MIN);
+  if(voiced.length<3)return false;
+  const cur=avgFeat(voiced);
+  if(!cur.f||!vp.f)return false;
+  const sim=cosine(vecOf(cur.b),vecOf(vp.b));
+  const pitchOK=Math.abs(cur.f-vp.f)/vp.f<0.3;
+  return sim>=vt&&pitchOK;
+}
+function openEnroll(){
+  openBox(`<div class="big">Thử giọng bé</div>
+    <p style="text-align:left;line-height:1.5">Bấm <b>Bắt đầu thu</b>, rồi bé đọc to, rõ, lần lượt các ô, ví dụ: "e hai", "g một", "d bốn", "b sáu", "f ba". Thu khoảng 8 giây.</p>
+    <p>Độ nhạy nhận giọng: <b id="vtv">${vt.toFixed(2)}</b></p>
+    <input id="vtr" type="range" min="0.80" max="0.98" step="0.01" value="${vt}" style="width:100%">
+    <p style="font-size:13px;color:#6b6578">Kéo sang phải nếu app nhận nhầm tiếng người khác. Kéo sang trái nếu app không nghe bé.</p>
+    <div class="row"><button id="vgo">Bắt đầu thu</button><button id="vcl" class="alt">Đóng</button></div>
+    <div id="vmsg" style="min-height:24px;margin-top:8px;font-weight:700"></div>`);
+  $('vtr').oninput=()=>{vt=+$('vtr').value;$('vtv').textContent=vt.toFixed(2);save();};
+  $('vcl').onclick=closeBox;
+  $('vgo').onclick=enrollVoice;
+}
+async function enrollVoice(){
+  $('vgo').disabled=true;
+  $('vmsg').textContent='Đang mở micro...';
+  const ok=await ensureMic();
+  if(!ok){$('vmsg').textContent='Không mở được micro. Bé cần cho phép dùng micro rồi thử lại.';$('vgo').disabled=false;return;}
+  $('vmsg').textContent='Bé đọc bây giờ...';
+  const start=Date.now();
+  await new Promise(r=>setTimeout(r,8000));
+  const got=frames.filter(f=>f.t>=start&&f.e>ENERGY_MIN);
+  if(got.length<40){
+    $('vmsg').textContent='Chưa nghe đủ giọng. Bé đọc to và rõ hơn rồi thử lại.';
+    $('vgo').disabled=false;
+    return;
+  }
+  const a=avgFeat(got);
+  if(!a.f){$('vmsg').textContent='Chưa nhận được cao độ giọng. Bé thử lại nhé.';$('vgo').disabled=false;return;}
+  vp={b:a.b,f:a.f};
+  save();
+  $('vmsg').textContent='Đã lưu giọng của bé. Bé có thể thu lại bất cứ lúc nào.';
+  $('vgo').disabled=false;
+}
+function startVoice(manual){
   if(voiceActive)return;
+  if(voicePush&&!manual)return;
+  ensureMic();
   if(!SR){$('heard').textContent='Trình duyệt này chưa nghe được giọng nói. Bé gõ nước đi ở ô bên cạnh nhé.';return;}
   voiceActive=true;
-  $('bMic').textContent='⏹️ Dừng nghe';
+  $('bMic').textContent=voicePush?'🎙️ Đang nghe...':'⏹️ Dừng nghe';
   openRecognizer();
 }
 function stopVoice(){
@@ -781,7 +906,13 @@ function openRecognizer(){
   rec.onresult=e=>{
     if(rec!==voiceRec)return;
     for(let i=e.resultIndex;i<e.results.length;i++){
-      const text=e.results[i][0].transcript;
+      const res=e.results[i];
+      const text=res[0].transcript;
+      if(res.isFinal&&res[0].confidence>0&&res[0].confidence<MIN_CONF){
+        $('heard').textContent='Nghe chưa rõ, bé nói lại nhé.';
+        continue;
+      }
+      if(!speakerOK()){$('heard').textContent='Giọng này chưa được nhận diện';continue;}
       $('heard').textContent='Nghe được: "'+text+'"';
       handleVoice(text);
       if(!voiceActive)return;
@@ -794,6 +925,7 @@ function openRecognizer(){
   };
   rec.onend=()=>{
     if(rec!==voiceRec)return;
+    if(voicePush){voiceActive=false;voiceRec=null;$('bMic').textContent='🎤 Giữ để nói';return;}
     if(voiceActive)setTimeout(openRecognizer,rec.hadError?800:50);
   };
   try{rec.start();}catch(err){stopVoice();}
@@ -818,10 +950,20 @@ function handleVoice(text){
   const moves=legalMoves(board,'w');
   if(sel>=0){
     const valid=sqs.filter(x=>targets.includes(x));
-    if(!valid.length)return;
-    const L=valid[valid.length-1];
-    const m=moves.find(m=>m.f===sel&&m.to===L);
-    if(m)commitMove(m);
+    if(valid.length){
+      const L=valid[valid.length-1];
+      const m=moves.find(m=>m.f===sel&&m.to===L);
+      if(m)commitMove(m);
+      return;
+    }
+    // Bé nói một quân khác có nước đi: đổi sang quân đó
+    const movableNow=new Set(moves.map(m=>m.f));
+    const others=sqs.filter(x=>x!==sel&&movableNow.has(x));
+    if(others.length){
+      const L=others[others.length-1];
+      click(L);
+      setStatus(`Đã đổi sang ${PN[board[L].t]} ở ô ${sqName(L)}. Bé nói ô muốn đi.`);
+    }
     return;
   }
   // Chưa chọn quân: nếu câu có "quân rồi đích" hợp lệ thì đi luôn
@@ -838,11 +980,21 @@ function handleVoice(text){
     setStatus(`Đã chọn ${PN[board[L].t]} ở ô ${sqName(L)}. Bé nói ô muốn đi.`);
   }
 }
-$('bMic').onclick=()=>{ if(voiceActive)stopVoice(); else startVoice(); };
+function releaseVoice(){if(voiceRec&&voiceActive){try{voiceRec.stop();}catch(e){}}}
+$('bMic').onclick=()=>{ if(voicePush)return; if(voiceActive)stopVoice(); else startVoice(true); };
+$('bMic').addEventListener('pointerdown',e=>{ if(voicePush){e.preventDefault();startVoice(true);} });
+['pointerup','pointerleave','pointercancel'].forEach(ev=>$('bMic').addEventListener(ev,()=>{ if(voicePush)releaseVoice(); }));
+$('bVT').onclick=openEnroll;
+$('bPush').onclick=()=>{
+  voicePush=!voicePush;
+  save();
+  stopVoice();
+  render();
+};
 $('bVoice').onclick=()=>{
   voiceMode=!voiceMode;
   save();
-  if(voiceMode)startVoice();
+  if(voiceMode)startVoice(false);
   else stopVoice();
   render();
 };
