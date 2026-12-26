@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="Cờ Vua Bé Yêu"
         android:allowBackup="true"
         android:supportsRtl="true"
