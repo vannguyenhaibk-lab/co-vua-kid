@@ -786,43 +786,45 @@ function openRecognizer(){
   };
   try{rec.start();}catch(err){stopVoice();}
 }
-// Bỏ qua cùng một ô nói lặp lại trong thời gian ngắn
-function isDup(key,now){
-  if(key===lastSq&&now-lastSqAt<1500)return true;
-  lastSq=key;lastSqAt=now;return false;
-}
 function commitMove(m){
   sel=-1;targets=[];
   ignoreUntil=Date.now()+600;
   if(m.promo)openPromo(m);else playMove(m);
 }
+// Xử lý câu nói. Chỉ xét ô cuối cùng; ô lặp liên tiếp được gộp lại.
 function handleVoice(text){
   if(!voiceActive)return;
   const now=Date.now();
   if(over||busy||turn!=='w'||now<ignoreUntil)return;
   if($('ov').classList.contains('on'))return;
-  const sqs=squaresIn(text);
+  let sqs=squaresIn(text);
+  sqs=sqs.filter((x,i)=>i===0||x!==sqs[i-1]);
   if(!sqs.length)return;
-  // Nói cả hai ô trong một câu, ví dụ "e2 e4": đi luôn
+  const L=sqs[sqs.length-1];
+  // Đã chọn quân: ô cuối là ô đích
+  if(sel>=0){
+    if(targets.includes(L)){
+      const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===L);
+      if(m)commitMove(m);
+      return;
+    }
+  }
+  // Nói "quân rồi đích" trong một câu, ví dụ "e2 e3" hoặc "e2 e2 e3"
   if(sqs.length>=2){
-    const m=legalMoves(board,'w').find(m=>m.f===sqs[0]&&m.to===sqs[1]);
-    if(m&&!isDup(sqs[0]*64+sqs[1],now))commitMove(m);
-    return;
+    const P=sqs[sqs.length-2];
+    const m=legalMoves(board,'w').find(m=>m.f===P&&m.to===L);
+    if(m){commitMove(m);return;}
   }
-  const f=sqs[0];
-  if(sel>=0&&targets.includes(f)){
-    if(isDup(f,now))return;
-    const m=legalMoves(board,'w').find(m=>m.f===sel&&m.to===f);
-    if(m)commitMove(m);
-    return;
-  }
-  if(sel===f)return;       // quân này đã được chọn, bé nói lặp lại
-  if(isDup(f,now))return;
-  const p=board[f];
+  // Chọn quân: chỉ nhận ô có quân trắng đi được
+  if(sel===L)return;
+  const p=board[L];
   if(p&&p.c==='w'){
-    click(f);
-    if(!targets.length){sel=-1;targets=[];render();setStatus('Quân này chưa đi được. Bé nói ô khác nhé.');}
-    else setStatus(`Đã chọn ${PN[p.t]} ở ô ${sqName(f)}. Bé nói ô muốn đi.`);
+    const canMove=legalMoves(board,'w').some(m=>m.f===L);
+    if(!canMove){setStatus('Quân này chưa đi được. Bé nói ô khác nhé.');return;}
+    click(L);
+    setStatus(`Đã chọn ${PN[p.t]} ở ô ${sqName(L)}. Bé nói ô muốn đi.`);
+  }else if(sel>=0){
+    setStatus(`Ô ${sqName(L)} không đi được với quân đã chọn. Bé nói ô khác nhé.`);
   }
 }
 $('bMic').onclick=()=>{ if(voiceActive)stopVoice(); else startVoice(); };
