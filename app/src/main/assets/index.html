@@ -66,7 +66,6 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bLv" class="alt">Cấp: 1</button>
   <button id="bMus" class="alt">🎵 Nhạc: Bật</button>
   <button id="bVoice" class="alt">🎙️ Giọng nói: Tắt</button>
-  <button id="bPush" class="alt">👆 Giữ để nói: Tắt</button>
   <button id="bVT" class="alt">🧪 Thử giọng</button>
   <button id="bNew" class="alt">Làm lại ván</button>
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
@@ -125,7 +124,7 @@ function enterAccount(key){
   musicOn=d.music!==false;
   known=d.known||{};
   voiceMode=!!d.voice;
-  voicePush=!!d.voicePush;
+  voicePush=false;
   vp=d.vp||null;
   vt=d.vt||0.9;
   pDay=d.pd||'';pSec=d.ps||0;pAlerted=d.al||[];pRed=d.rl||0;
@@ -394,7 +393,6 @@ function render(){
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
   $('bMus').textContent='🎵 Nhạc: '+(musicOn?'Bật':'Tắt');
   $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
-  $('bPush').textContent='👆 Giữ để nói: '+(voicePush?'Bật':'Tắt');
 }
 function setStatus(t){$('status').textContent=t;}
 function click(i){
@@ -957,20 +955,37 @@ function openEnroll(){
   $('vgo').onclick=enrollVoice;
 }
 async function enrollVoice(){
+  const prevVoice=voiceMode;
+  voiceMode=false;
+  render();
+  try{
+    await enrollRun();
+  }finally{
+    voiceMode=prevVoice;
+    render();
+  }
+}
+async function enrollRun(){
   $('vgo').disabled=true;
   stopVoice();
   releaseMic();
   $('vmsg').textContent='Đang mở micro...';
-  await new Promise(r=>setTimeout(r,800)); // chờ nhận dạng lệnh nhả micro
+  await new Promise(r=>setTimeout(r,1200)); // chờ nhận dạng lệnh nhả micro
   try{
     if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();
     if(audioCtx.state==='suspended')await audioCtx.resume();
   }catch(err){}
-  let stream;
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:true});
-  }catch(err){
-    $('vmsg').textContent='Không mở được micro (lỗi: '+((err&&err.name)||'không rõ')+'). Hãy bật quyền micro cho app rồi thử lại.';
+  let stream=null,lastErr=null;
+  for(let attempt=0;attempt<3&&!stream;attempt++){
+    if(attempt>0)await new Promise(r=>setTimeout(r,1500));
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+    catch(err){lastErr=err;}
+  }
+  if(!stream){
+    const name=(lastErr&&lastErr.name)||'không rõ';
+    $('vmsg').textContent=name==='NotAllowedError'
+      ?'Chưa cho phép dùng micro. Hãy bật quyền micro cho app rồi thử lại.'
+      :'Micro đang bận (lỗi: '+name+'). Hãy đóng app ghi âm hoặc app khác đang dùng micro, rồi thử lại.';
     $('vgo').disabled=false;
     return;
   }
@@ -1141,12 +1156,7 @@ $('bMic').onclick=()=>{ if(voicePush)return; if(voiceActive)stopVoice(); else st
 $('bMic').addEventListener('pointerdown',e=>{ if(voicePush){e.preventDefault();startVoice(true);} });
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('bMic').addEventListener(ev,()=>{ if(voicePush)releaseVoice(); }));
 $('bVT').onclick=openEnroll;
-$('bPush').onclick=()=>{
-  voicePush=!voicePush;
-  save();
-  stopVoice();
-  render();
-};
+
 $('bVoice').onclick=()=>{
   voiceMode=!voiceMode;
   save();
