@@ -10,7 +10,9 @@
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
   --lt:#b98b5e;--dk:#6b4226;--hl:#ffe27a;--ac:#3d7bd9;--ink:#2e2a3d;--bg:#fbf7ef}
 *{box-sizing:border-box}
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);overflow-x:hidden}
+*{scrollbar-width:none}
+::-webkit-scrollbar{width:0;height:0;display:none}
 body{margin:0;font-family:"Nunito","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);
   min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:12px}
 h1{font-size:22px;margin:6px 0 10px;font-weight:800}
@@ -66,13 +68,15 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
 .spk{margin-left:6px;font-size:18px}
 .pairs.big .pic{font-size:72px!important}
 .pairs.big .wd{font-size:26px!important}
-@media (orientation:landscape) and (max-height:700px){
-  #wrap{flex-direction:row;align-items:center;justify-content:center;gap:12px;width:100%}
-  #left{flex:0 0 auto;width:auto}
-  #right{flex:0 0 33vw;width:33vw;max-width:33vw;min-width:0;overflow:hidden}
+@media (orientation:landscape){
+  html,body{height:100%;overflow:hidden}
+  body{padding:6px;min-height:0;box-sizing:border-box}
+  #wrap{height:100%;flex-direction:row;align-items:flex-start;justify-content:center;gap:12px;width:100%}
+  #left{flex:0 0 auto;width:auto;align-self:center}
+  #right{flex:0 0 33vw;width:33vw;max-width:33vw;min-width:0;max-height:100%;overflow-y:auto}
   #right .top{width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   #right .top button{font-size:13px;padding:8px 4px}
-  #board{width:min(calc(100vh - 40px),calc(67vw - 36px))}
+  h1{font-size:16px;margin:2px 0 4px}
 }
 .mco{display:block;width:100%;margin:8px 0;padding:12px;font-size:20px;background:#fff;color:#2e2a3d;border:0;border-radius:14px;box-shadow:inset 0 0 0 2px #d9d2c2}
 .mco .spk{font-size:20px}
@@ -1421,7 +1425,7 @@ function fitBoard(){
   if(vw>vh){
     // Xoay ngang: bàn cờ bên trái, chữ và nút chiếm phần bên phải
     const rightW=right.offsetWidth||Math.round(vw/3);
-    size=Math.min(vh-24,vw-rightW-36);
+    size=Math.min(vh-16,vw-rightW-30);
   }else{
     // Xoay dọc: bàn cờ phía trên, chữ và nút nằm dưới
     const below=right.offsetHeight+24;
