@@ -80,6 +80,20 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
 }
 .mco{display:block;width:100%;margin:8px 0;padding:12px;font-size:20px;background:#fff;color:#2e2a3d;border:0;border-radius:14px;box-shadow:inset 0 0 0 2px #d9d2c2}
 .mco .spk{font-size:20px}
+.mini{display:grid;grid-template-columns:repeat(8,24px);width:fit-content;margin:8px auto;border:3px solid #3b2414;border-radius:6px;overflow:hidden}
+.mc{width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1}
+.mc.l{background:#b98b5e}
+.mc.d{background:#6b4226}
+.mc.mv{box-shadow:inset 0 0 0 99px rgba(60,170,90,.7)}
+.mc.me{box-shadow:inset 0 0 0 3px #ff9f1c}
+.mc .pc{font-size:20px}
+.gd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid #eee;padding:6px 0}
+.gd>div:first-child{flex:1;min-width:160px}
+.rl{padding:6px 0;border-bottom:1px solid #eee}
+.tag{font-size:12px;font-weight:700;border-radius:8px;padding:2px 6px;margin-left:4px;white-space:nowrap}
+.tag.ok{background:#e3f6e8;color:#1f7a3a}
+.tag.diff{background:#fff1d6;color:#8a5a00}
+.tag.no{background:#fde2e2;color:#a12020}
 </style>
 </head>
 <body>
@@ -92,11 +106,13 @@ input#mv{padding:10px;border-radius:12px;border:2px solid #d9d2c2;width:150px;fo
   <button id="bAcc" class="alt">👤 Đổi tài khoản</button>
   <button id="bMode" class="alt">👥 Chế độ chơi</button>
   <button id="bAge" class="alt">🎂 Tuổi bé</button>
+  <button id="bGuide" class="alt">📖 Hướng dẫn</button>
 </div>
 <div id="status"></div>
 <div id="clock"></div>
 <div id="ptime" style="font-size:14px;color:#6b6578;min-height:18px;text-align:center"></div>
 <div id="heard"></div>
+<button id="bClaim" class="alt" style="display:none">🤝 Xin hòa</button>
 <div class="row">
   <button id="bMic">🎤 Nói nước đi</button>
   <input id="mv" placeholder="vd: e2 e4" autocomplete="off" aria-label="Nhập nước đi">
@@ -298,7 +314,10 @@ function insufficientMaterial(){
   }
   return false;
 }
-function posKey(){return board.map(p=>p?p.c+p.t:'-').join('')+turn+(board.cr||'')+(board.ep??-1);}
+function posKey(){
+  const e=(board.ep??-1)>=0&&pseudo(board,turn).some(m=>m.ep)?board.ep:-1;
+  return board.map(p=>p?p.c+p.t:'-').join('')+turn+(board.cr||'')+e;
+}
 
 /* ---------- máy tính ---------- */
 function evalB(b){
@@ -423,6 +442,9 @@ function render(){
   $('bLv').textContent=`Cấp: ${level} · ${tierOf(level)}`;
   $('bVoice').textContent='🎙️ Giọng nói: '+(voiceMode?'Bật':'Tắt');
   $('bHint').style.display=(gameMode==='ai'&&level>=121)?'':'none';
+  const cpos=posKey(),creps=posHist.filter(x=>x===cpos).length;
+  $('bClaim').style.display=(!over&&!busy&&turn===humSide()&&(halfmove>=100||creps>=3))?'':'none';
+  if(voiceMode!==lastKeep){lastKeep=voiceMode;keepScreenOn(voiceMode);}
   fitBoard();
 }
 function setStatus(t){$('status').textContent=t;}
@@ -477,7 +499,8 @@ function timeOut(){
   over=true;busy=false;stopVoice();
   setStatus('Hết giờ suy nghĩ!');
   render();
-  endBox('⏰ Hết giờ!','Bé đã hết thời gian suy nghĩ cho nước đi này. Thử lại nhé!');
+  if(insufficientMaterial())drawBox('flag');
+  else endBox('⏰ Hết giờ!','Bé đã hết thời gian suy nghĩ cho nước đi này. Thử lại nhé!');
 }
 
 /* ---------- diễn biến ván cờ ---------- */
@@ -502,8 +525,8 @@ function afterMove(side){
   const reps=posHist.filter(x=>x===k).length;
   let why='';
   if(insufficientMaterial())why='material';
-  else if(halfmove>=100)why='fifty';
-  else if(reps>=3)why='repeat';
+  else if(halfmove>=150)why='fifty75';
+  else if(reps>=5)why='repeat5';
   if(why){
     drawBox(why);
     return;
@@ -535,8 +558,11 @@ function endBox(title,msg){
 const DRAW_INFO={
   stalemate:{title:'🤝 Ván cờ hòa',why:'Bé không còn nước đi hợp lệ, nhưng vua của bé không bị chiếu. Khi đó ván cờ hòa, không ai thắng.'},
   material:{title:'🤝 Ván cờ hòa',why:'Hai bên chỉ còn vua, hoặc vua cùng một quân tượng hoặc mã. Lực lượng này không thể chiếu hết nhau, nên ván cờ hòa.'},
-  fifty:{title:'🤝 Ván cờ hòa',why:'Có 50 nước đi liên tiếp của cả hai bên mà không ăn quân và không đi tốt. Luật cho phép hòa để ván cờ không kéo dài mãi.'},
-  repeat:{title:'🤝 Ván cờ hòa',why:'Cùng một thế cờ xuất hiện 3 lần. Luật cho phép hòa để tránh lặp lại mãi.'}
+  fifty:{title:'🤝 Ván cờ hòa',why:'50 nước đi liên tiếp của cả hai bên không ăn quân và không đi tốt. Bé xin hòa theo luật.'},
+  repeat:{title:'🤝 Ván cờ hòa',why:'Cùng một thế cờ xuất hiện 3 lần. Bé xin hòa theo luật.'},
+  flag:{title:'🤝 Ván cờ hòa',why:'Hết giờ, nhưng bên còn lại không thể chiếu hết được nữa, nên ván cờ hòa.'},
+  repeat5:{title:'🤝 Ván cờ hòa',why:'Cùng một thế cờ xuất hiện 5 lần. Luật tự động hòa để tránh lặp lại mãi.'},
+  fifty75:{title:'🤝 Ván cờ hòa',why:'75 nước đi liên tiếp không ăn quân và không đi tốt. Luật tự động hòa.'}
 };
 function drawBox(key){
   studyDue=true;
@@ -1416,6 +1442,97 @@ function typedMove(){
 }
 $('bGo').onclick=typedMove;
 $('mv').onkeydown=e=>{if(e.key==='Enter')typedMove();};
+
+/* ---------- hướng dẫn: cách đi quân và luật chơi ---------- */
+const PIECE_INFO={
+  k:{name:'Vua',t:'Đi 1 ô theo mọi hướng: ngang, dọc hoặc chéo. Vua không được đi vào ô đang bị chiếu. Vua bị chiếu hết là thua ván.'},
+  q:{name:'Hậu',t:'Quân mạnh nhất. Đi thẳng theo hàng ngang, hàng dọc hoặc đường chéo, không giới hạn số ô. Không được nhảy qua quân khác.'},
+  r:{name:'Xe',t:'Đi thẳng theo hàng ngang hoặc hàng dọc, không giới hạn số ô. Không được nhảy qua quân khác.'},
+  b:{name:'Tượng',t:'Đi chéo, không giới hạn số ô. Tượng luôn ở cùng màu ô suốt ván. Không được nhảy qua quân khác.'},
+  n:{name:'Mã',t:'Đi hình chữ L: 2 ô theo một hướng rồi 1 ô theo hướng vuông góc. Mã là quân duy nhất được nhảy qua quân khác.'},
+  p:{name:'Tốt',t:'Đi thẳng về phía trước 1 ô. Lần đi đầu tiên được đi 2 ô. Ăn chéo 1 ô phía trước. Đến cuối bàn thì phong thành hậu, xe, tượng hoặc mã.'}
+};
+// Sơ đồ: quân ở giữa bàn, các ô quân đi được tô xanh
+function diagramFor(t){
+  const b=Array(64).fill(null);
+  const idx=t==='p'?52:35;
+  b[idx]={t,c:'w'};b.cr='';b.ep=-1;
+  const to=new Set(pseudo(b,'w').filter(m=>m.f===idx).map(m=>m.to));
+  let h='<div class="mini">';
+  for(let v=0;v<64;v++){
+    const cls=((v>>3)+(v&7))%2?'d':'l';
+    const mark=v===idx?' me':to.has(v)?' mv':'';
+    h+=`<div class="mc ${cls}${mark}">${v===idx?`<span class="pc w">${FILL[t]}</span>`:''}</div>`;
+  }
+  return h+'</div>';
+}
+// Bàn cờ lúc bắt đầu, đúng màu quân như trong ván
+function setupDiagram(){
+  const b=initBoard();
+  let h='<div class="mini">';
+  for(let v=0;v<64;v++){
+    const cls=((v>>3)+(v&7))%2?'d':'l';
+    const p=b[v];
+    h+=`<div class="mc ${cls}">${p?`<span class="pc ${p.c}">${GL[p.c][p.t]}</span>`:''}</div>`;
+  }
+  return h+'</div>';
+}
+const RULES=[
+  ['Trắng đi trước, hai bên đi luân phiên.','ok'],
+  ['Mỗi quân đi theo đường đi của nó. Trừ mã, không quân nào được nhảy qua quân khác.','ok'],
+  ['Đi vào ô có quân đối phương thì ăn quân đó. Vua không bị ăn, chỉ bị chiếu.','ok'],
+  ['Chiếu: vua bị đe dọa, phải đi để thoát chiếu. App báo "Chiếu tướng" và tô đỏ ô vua.','ok'],
+  ['Chiếu hết: vua bị chiếu và không có cách thoát, ván kết thúc, bên kia thắng.','ok'],
+  ['Hết nước đi nhưng vua không bị chiếu: ván hòa.','ok'],
+  ['Nhập thành: vua và xe chưa đi, các ô giữa trống, vua không bị chiếu và không đi qua ô bị chiếu. Vua đi 2 ô, xe nhảy sang cạnh vua.','ok'],
+  ['Bắt tốt qua đường: ngay sau khi đối phương đi tốt 2 ô, tốt đứng cạnh có thể bắt tốt đó. Chỉ làm được ngay nước kế tiếp.','ok'],
+  ['Phong tốt: khi tốt đến cuối bàn, đổi thành hậu, xe, tượng hoặc mã. App cho bé chọn.','ok'],
+  ['Hòa vì không đủ quân để chiếu hết, ví dụ chỉ còn hai vua, hoặc vua với một quân tượng hoặc mã.','ok'],
+  ['Xin hòa khi 50 nước đi liên tiếp không ăn quân và không đi tốt (nút 🤝 Xin hòa hiện ra). Tự động hòa ở 75 nước.','ok'],
+  ['Xin hòa khi cùng một thế cờ xuất hiện 3 lần. Tự động hòa khi xuất hiện 5 lần.','ok'],
+  ['Thời gian suy nghĩ: chuẩn dùng tổng thời gian cho mỗi bên; hết giờ thua, trừ khi bên kia không thể chiếu hết thì hòa. App: 60 giây cho mỗi nước đi, hết giờ thì thua, trừ trường hợp không thể chiếu hết thì hòa.','diff'],
+  ['Chạm quân phải đi quân đó (luật chạm quân đi). App cho phép chọn quân khác trước khi đi, để dễ học.','diff'],
+  ['Xin hòa và đầu hàng: chuẩn cho phép. App: chưa có.','no']
+];
+const TAGS={ok:'✔ Đang áp dụng',diff:'⚠ Khác chuẩn',no:'✘ Chưa có'};
+function showGuide(){
+  let h=`<div class="big">📖 Hướng dẫn</div><div style="text-align:left;font-size:15px;line-height:1.5">
+    <h3 style="margin:8px 0 4px">1. Bàn cờ lúc bắt đầu</h3>${setupDiagram()}
+    <p>Quân trắng ở dưới, quân đen ở trên. Mỗi bên có 8 tốt và 8 quân chính. Quân trắng đi trước.</p>
+    <h3 style="margin:12px 0 4px">2. Cách đi từng quân</h3>`;
+  for(const t of ['k','q','r','b','n','p']){
+    h+=`<div class="gd"><div><b>${PIECE_INFO[t].name}</b><div style="font-size:14px">${PIECE_INFO[t].t}</div></div>${diagramFor(t)}</div>`;
+  }
+  h+=`<h3 style="margin:12px 0 4px">3. Luật chơi</h3>
+    <p style="font-size:13px;color:#6b6578">✔ app đúng luật chuẩn. ⚠ app khác luật chuẩn quốc tế. ✘ chưa có trong app.</p>`;
+  RULES.forEach(([txt,st],i)=>{
+    h+=`<div class="rl">${i+1}. ${txt} <span class="tag ${st}">${TAGS[st]}</span></div>`;
+  });
+  h+=`</div><div class="row" style="margin-top:12px"><button id="gdc" class="alt">Đóng</button></div>`;
+  openBox(h);
+  $('gdc').onclick=closeBox;
+}
+$('bGuide').onclick=showGuide;
+$('bClaim').onclick=()=>{
+  if(over)return;
+  const cpos=posKey(),creps=posHist.filter(x=>x===cpos).length;
+  drawBox(creps>=3?'repeat':'fifty');
+};
+
+/* ---------- giữ màn hình sáng khi bật giọng nói ---------- */
+let wakeLock=null,lastKeep=false;
+async function keepScreenOn(on){
+  try{
+    if(window.AndroidBridge&&AndroidBridge.setKeepOn)AndroidBridge.setKeepOn(on);
+    if(navigator.wakeLock){
+      if(on){if(!wakeLock||wakeLock.released)wakeLock=await navigator.wakeLock.request('screen');}
+      else if(wakeLock){await wakeLock.release();wakeLock=null;}
+    }
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&voiceMode){lastKeep=false;render();}
+});
 
 /* ---------- kích thước bàn cờ: lớn nhất có thể, tính lại khi xoay màn hình ---------- */
 function fitBoard(){
